@@ -1,0 +1,35 @@
+[Unit]
+Description=HomeLab read-only collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=homelab
+Group=homelab
+ExecStart=/usr/local/bin/homelab-collector -config /etc/homelab/site.json
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+RuntimeDirectory=homelab
+RuntimeDirectoryMode=0700
+StateDirectory=homelab
+StateDirectoryMode=0700
+UMask=0077
+Environment=GOMEMLIMIT=60MiB
+Environment=GOMAXPROCS=2
+LogRateLimitIntervalSec=60s
+LogRateLimitBurst=12
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/homelab /run/homelab
+MemoryMax=100M
+CPUQuota=25%
+TasksMax=32
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

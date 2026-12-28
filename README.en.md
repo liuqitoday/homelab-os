@@ -1,5 +1,9 @@
 # HomeLab OS
 
+> **Read-only console fork.** The UI, collector, and local console are integrated into a standalone build. Deployment routing and access control still need validation against the actual Debian host and nginx container. No home-data bundle has been generated, and this tree does not deploy or push itself. See [`collector/README.md`](collector/README.md) and [`docs/V0_PREVIEW.md`](docs/V0_PREVIEW.md).
+
+The UI and data models originate from [imetn/homelab-os](https://github.com/imetn/homelab-os). The upstream license is retained in [`LICENSE`](LICENSE).
+
 <a href="https://trendshift.io/repositories/431583" target="_blank" rel="noopener noreferrer">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/431583/daily?language=Go&amp;theme=dark" />

@@ -1,0 +1,37 @@
+{
+  "listen": "127.0.0.1:4181",
+  "database": "/var/lib/homelab/traffic.sqlite",
+  "archiveDir": "",
+  "namesFile": "/etc/homelab/names.json",
+  "localCIDRs": ["<LAN_CIDR>"],
+  "retentionDays": 90,
+  "externalSpeedTest": false,
+  "sources": {
+    "gateway": {
+      "address": "<GATEWAY_LAN_ADDRESS>",
+      "identityFile": "/etc/homelab/keys/gateway",
+      "knownHostsFile": "/etc/homelab/known_hosts"
+    },
+    "accessPoint": {
+      "address": "<ACCESS_POINT_ADDRESS>",
+      "identityFile": "/etc/homelab/keys/access-point",
+      "knownHostsFile": "/etc/homelab/known_hosts",
+      "legacySSH": true
+    },
+    "interfaces": {
+      "wan": "<WAN_INTERFACE>",
+      "physical": "<PHYSICAL_WAN_INTERFACE>",
+      "lan": "<LAN_BRIDGE>",
+      "iptv": "<IPTV_INTERFACE>"
+    },
+    "topology": [],
+    "openClash": {
+      "url": "",
+      "secretFile": "",
+      "group": ""
+    },
+    "playlistURL": "",
+    "dockerSocket": "/var/run/docker.sock",
+    "pingTarget": ""
+  }
+}

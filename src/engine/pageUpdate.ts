@@ -49,15 +49,17 @@ export function reloadIfIdle() {
 // Only accept the production HomeLab shell, never a redirect or a login/error page.
 export function shellKey(root: ParentNode) {
   const script = root.querySelector('script[type="module"][src]')?.getAttribute("src");
-  const style = root.querySelector('link[rel="stylesheet"][href^="/assets/index-"]')?.getAttribute("href");
-  if (!script || !/^\/assets\/index-[\w-]+\.js$/.test(script) ||
-      !style || !/^\/assets\/index-[\w-]+\.css$/.test(style) ||
+  const prefix = script?.startsWith("/console/") ? "/console/" : "/";
+  const style = root.querySelector('link[rel="stylesheet"][href^="' + prefix + 'assets/index-"]')?.getAttribute("href");
+  if (!script || !/^\/(?:console\/)?assets\/index-[\w-]+\.js$/.test(script) ||
+      !style?.startsWith(prefix + "assets/") || !/^\/(?:console\/)?assets\/index-[\w-]+\.css$/.test(style) ||
       !root.querySelector("#root") || root.querySelector("title")?.textContent !== "HomeLab") return null;
   return script + "|" + style;
 }
 
 async function readShell(signal: AbortSignal) {
-  const response = await httpRaw("/", { cache: "no-store", redirect: "error", signal, timeoutMs: 0, ignoreUnauthorized: true });
+  const base = location.pathname.startsWith("/console/") ? "/console/" : "/";
+  const response = await httpRaw(base, { cache: "no-store", redirect: "error", signal, timeoutMs: 0, ignoreUnauthorized: true });
   if (response.status !== 200 || !/^text\/html\b/i.test(response.headers.get("Content-Type") ?? "")) return null;
   const template = document.createElement("template");
   template.innerHTML = await response.text();

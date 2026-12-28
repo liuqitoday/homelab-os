@@ -1,97 +1,30 @@
 # HomeLab OS
 
-<a href="https://trendshift.io/repositories/431583" target="_blank" rel="noopener noreferrer">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/431583/daily?language=Go&amp;theme=dark" />
-    <img src="https://trendshift.io/api/badge/trendshift/repositories/431583/daily?language=Go" alt="imetn/homelab-os | Trendshift" width="250" height="55" />
-  </picture>
-</a>
+只读 HomeLab 控制台 fork：复用 [imetn/homelab-os](https://github.com/imetn/homelab-os) 的 React 界面与设备图，在控制台主机本地构建网页，并用独立 Go collector 查询网关、主 AP、OpenClash 和控制台容器。网页与 API 只读；不包含设备管控、网络配置写入、代理切换或自动巡检测速。
 
-跑在 OpenWrt 家用网关上的控制台：看清每台设备在做什么，随手管控，改网络也不会把自己锁在外面。一个 Go 程序加一套网页，不需要外部数据库，也不需要云账号。
+生产网页输出到 **dist-console/**，以 **/console/** 为入口。collector 默认只监听 **127.0.0.1:4181**。部署前需核对目标主机上 nginx 或反向代理的网络与访问规则，因此这里不包含可直接套用的代理配置。见 [collector 说明](collector/README.md) 和 [部署准备](docs/CONSOLE_DEPLOYMENT.md)。
 
-中文 | [English](README.en.md)
+## 页面
 
-**[在线演示](https://homelab-os.yizhe.me)**：数据全是虚构的，可以随便点，刷新就还原。
+- 概览：WAN 五秒采样速率、延迟、七日流量、上传设备排行和网关/AP/服务器状态。
+- 设备：搜索和排序、上下行累计、在线状态及无线频段、信号与协商速率。
+- 拓扑：配置中的静态骨干，按需展开终端。
+- 历史：小时、日、月度流量；缺档、计数回退、采样中断和部分覆盖不会伪装成零值。
+- 服务：主 AP 的设备/固件/无线接口与各接口客户端数，OpenClash、接口与 IPTV、容器、只读 DROP 计数。
+- 测速：用户点击后在浏览器与 collector 间传输固定大小数据块。外网测速默认关闭，collector 配置启用后才访问固定的 Cloudflare 测速端点；不定时运行。
 
-![电脑和手机上的概览页，图中均为虚构数据](docs/images/overview-zh.png)
+nlbwmon 只按采集间隔生成设备增量，不是实时设备速率；统计包含防火墙 DROP 前的尝试字节。五分钟区间跨午夜、计数回退或错过采集时会保留缺口。WAN 实时速率另由网关接口计数差分取得。
 
-## 能做什么
+## 本地开发
 
-- **网络**：各网口和设备的实时网速、延迟、Wi-Fi、拓扑、户型图，以及回看发生过什么的时光机
-- **设备管控**：暂停上网、限速、每周排期、每日配额，由网关的 nftables 执行
-- **代理**：Mihomo 策略组、节点测速、按设备和国家统计流量，可选自动切换出口
-- **测速**：外网、内网、代理，带历史
-- **存储与容器**：磁盘健康、文件、Samba、Docker
-- **宿主机服务与 AI 接入**：在每台设备与网关下登记内网服务，支持受控作用域令牌、默认关闭的无状态 MCP 接口（`/mcp`）与标准 Agent Skills（见 [`docs/AI_ADAPTATION.md`](docs/AI_ADAPTATION.md)）
-- **安全改动**：网络改动先备份，没确认就由独立的守护进程回滚，另有 `:4443` 救援页面
+安装依赖后运行 **pnpm dev**。网页在 **http://127.0.0.1:4190/console/**；同源 API 代理到本机 **127.0.0.1:4181**。可用 collector/config/site.example.json 建立本地配置，并在隔离数据库中导入合成或用户自行提供的归档。没有设置采集源时，页面将缺测展示为破折号。
 
-手机和电脑都能用，支持中英文和深浅色。
+独立月累计预览使用 **pnpm preview:v0:import** 和 **pnpm preview:v0**，操作见 [v0 预览](docs/V0_PREVIEW.md)。构建目录 dist-console/ 与本地配置、数据库、归档和名称表都已加入忽略列表。
 
-## 安装之前
+## 验收
 
-**不承诺在你的环境里直接完美运行。** 它是围绕我家这一套设备写的，也只在这套设备上完整验证过。换了硬件或网络，多半要改一改。遇到问题，让你的 AI 助手读代码、查原因、帮你适配，这也是推荐的用法。
-
-### 我用的硬件
-
-| 角色 | 设备 | 负责什么 |
-| --- | --- | --- |
-| 网关（软路由） | BKHD H31XF-N150，x86-64，六网口，OpenWrt | 拨号、路由、DHCP、DNS、代理，控制台也跑在这里 |
-| 无线 AP | 小米 BE6500 Pro（RD08），原厂固件，已开 SSH | 有线 AP 模式，只负责 Wi-Fi |
-
-```text
-光猫 ── 网关 ══ 网线 ══ 无线 AP ── 手机、电脑、智能家居
-         └── SSH 只读查询 ──┘
-```
-
-### 网关怎么拿到 Wi-Fi 数据
-
-网速、流量、限速和代理都在网关上完成，和 AP 无关。但设备连的是哪个频段、信号多强，只有 AP 自己知道。所以网关会用 SSH 密钥登录 AP，运行 `trafficd`、`iwinfo`、`iw` 这类只读命令，不改 AP 的任何设置。
-
-- **小米路由器默认不开 SSH，要先自己解锁。** 方法因型号和固件版本而异，解锁有变砖和失去保修的风险，升级固件后也可能失效。
-- 有多台 AP 组 Mesh 时，只需解锁主 AP。
-- 网关上要装 `openssh-client`，OpenWrt 自带的 SSH 客户端不行。再把 AP 的地址和密钥路径写进 `site.json` 的 `apNodes`。
-- 不解锁也能用，只是没有信号、频段和漫游这些 Wi-Fi 数据。
-- 别的品牌要适配 [`agent/collect_wireless.go`](agent/collect_wireless.go)，它按小米固件的输出格式解析。
-
-### 环境要求
-
-| | |
-| --- | --- |
-| 架构 | 只支持 x86-64。机箱图按上面那台网关绘制 |
-| 系统 | OpenWrt，fw4（nftables），cgroup v2，并装好 `curl` |
-| 网络 | WAN 为 `eth0` 上的 PPPoE（`pppoe-wan`），LAN 为 `br-lan` |
-| 时区 | 每日统计和排期用北京时间 |
-| HTTPS | 自带的 Caddy 配置需要一个托管在 Cloudflare 的域名 |
-| 可选 | Docker、Mihomo（Nikki）、Home Assistant、开了 SSH 的小米 AP |
-
-没装可选组件时，对应页面没有数据，其余照常。
-
-## 让 AI 帮你装
-
-把下面这段复制给能在你电脑上运行命令的 AI 编程助手，比如 Claude Code 或 Codex：
-
-```text
-帮我把 HomeLab OS 装到我的软路由上：https://github.com/imetn/homelab-os
-
-1. 下载项目，读完 README.md、docs/INSTALL.md、SECURITY.md 和 agent/SITE_CONFIG.md。
-2. 问我软路由的地址，用 SSH 登录。先只看不改：查清型号、CPU 架构、系统版本、网口、WAN 和 LAN、磁盘、Docker、代理和无线 AP。如果 AP 是小米路由器，先问我有没有解锁 SSH；没有就说明方法和风险，由我决定要不要做，不解锁就跳过 Wi-Fi 数据。
-3. 对照 README 里已验证的环境，告诉我哪些能直接用、哪些要适配、哪些用不了，以及你打算改什么。不适合装就直说。等我同意再动手。
-4. 先备份路由器配置并下载到我的电脑，再按真实情况写好 site.json，用项目自带的脚本部署。不要格式化磁盘，不要改动我现有的拨号、防火墙和代理设置。
-5. 需要设置密码或填写令牌时，告诉我在自己的终端里怎么操作，不要让我发到聊天里。
-6. 装完逐个模块检查：网络、设备管控、代理、测速、存储、容器、救援页面。拿页面数据和路由器上的实际情况对比，有问题就读代码、找原因、改到能用，再查一遍。这个项目不保证适配我的环境，适配是你的工作。会断网或影响其他设备的测试，先问我。
-7. 最后列一张表：每个模块是正常、缺少硬件或服务，还是没有验证。没测过的不要说正常。再告诉我怎么打开控制台、怎么更新、怎么卸载。
-```
-
-想自己动手，看[安装步骤](docs/INSTALL.md)。仓库也在 [`skills/`](skills/) 目录提供了安装、宿主机服务同步与只读排障三套标准 Skill，详见 [AI 接入与硬件适配说明](docs/AI_ADAPTATION.md)。
-
-控制台以 root 运行，只放在局域网或可信 VPN 里，不要暴露到公网。详见 [SECURITY.md](SECURITY.md)。
-
-## 参与开发
-
-`pnpm install && pnpm dev` 启动网页，`pnpm test` 跑测试。代码结构和约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+运行 pnpm test、pnpm build、pnpm lint、agent 下的 go vet ./...，以及 collector 下的 go test -race ./... 和 go vet ./...。运行系统的权限、内存、容器网络、SSH 读权限、访问来源和历史对照，需要在目标 Debian 主机现场单独验证。上线计划和缺少的检查列在 [部署准备](docs/CONSOLE_DEPLOYMENT.md)；本地截图和合成数据冒烟不能替代这些实测。
 
 ## 许可证
 
-[MITNC-1.0](LICENSE)（MIT + NO CLAUDE）。版权所有 (c) 2026 HomeLab OS contributors。条款与 MIT 相近，可以使用、修改、分发和商用，须保留许可证全文；不授权给 Anthropic 及其关联方。你自己用 Claude 等工具安装和修改本项目不受限制。它属于源码可用许可证，不是 OSI 认可的开源许可证。
-
-包含 [Liquid Glass UI](vendor/liquid-glass)（MIT）和 Natural Earth 地图数据（公有领域）。产品名称与标志归各自所有者，仅用于识别，本项目与它们没有关联。
+[MITNC-1.0](LICENSE)。上游 LICENSE 全文和版权声明保留。项目还包含 [Liquid Glass UI](vendor/liquid-glass)（MIT）和 Natural Earth 地图数据（公有领域）。

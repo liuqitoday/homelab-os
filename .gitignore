@@ -7,10 +7,13 @@ deploy/bin/
 !.env.example
 .DS_Store
 *.key
+*.pub
 *.p8
 *.pem
 *.p12
 *.crt
+authorized_keys*
+known_hosts*
 *.test
 *.log
 coverage/
@@ -30,3 +33,13 @@ floorplan-layout.json
 
 # Local promo material
 /marketing/
+/preview-data.json
+/collector/**/site.json*
+/collector/**/names.json*
+/collector/**/archive/
+/collector/**/*.sqlite*
+/collector/**/*.db*
+/collector/**/keys/
+/collector/homelab-collector
+/preview-data.json.*.tmp
+/dist-console/

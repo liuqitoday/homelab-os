@@ -1,0 +1,28 @@
+# Read-only collector
+
+This standalone Go service is the replacement backend for the HomeLab OS fork. It is designed to run on the console host, bind only to loopback, and read the gateway and primary AP through a fixed SSH command allowlist. It does not install software or change gateway, firewall, proxy, DHCP, or AP configuration. The mesh child AP is not a data source.
+
+The collector provides validated archive snapshots, archive-deduplicated day history, bounded 5-minute increments, live telemetry, and a manually triggered speed test. nlbwmon values include traffic attempts later dropped by firewall rules; they are month-to-date counters and are not realtime device rates. Live interface counters are separate and are only queried when the telemetry endpoint is read. Samples that overlap midnight or span a missed polling interval remain unmeasured; daily coverage uses measured duration rather than an expected sample count.
+
+The HTTP API binds to loopback by default. The static console builds to dist-console/ with /console/ as its base path. In production nginx must serve that directory under /console/ and proxy the same-origin /console/api/v1/ prefix to the loopback collector while preserving /api/v1/. External bandwidth tests are disabled unless externalSpeedTest is explicitly set to true; that option permits a manual browser-triggered request to Cloudflare's fixed public speed endpoint. LAN tests transfer fixed 2 MiB blocks to and from the collector, with uploads discarded. The endpoint accepts no target or command from the browser. Neither option runs on a timer.
+
+The API is limited to 127.0.0.1 so it is not directly reachable on the LAN. The current nginx server is containerized, and its network mode and host mounts have not been inspected here; a container on a private bridge cannot reach host loopback. Choose and verify a local proxy path before deployment. Keep the nginx allowlist restricted to the confirmed LAN and Tailscale address ranges, and test from both allowed and disallowed networks. There is deliberately no nginx snippet that assumes the existing container networking.
+
+Copy `config/site.example.json` to `/etc/homelab/site.json`, replace every placeholder with verified local values, and keep the resulting file and name map outside the repository. The unit file under `deploy/` expects this path. SSH keys and the pinned known-hosts file must be provisioned separately, never committed. The service rejects non-loopback listeners, non-private SSH targets, public HTTP endpoints, ambiguous traffic imports, and unsafe key files.
+
+The wireless probe reads `ubus call system board`, `iwinfo`, per-interface association tables, uptime, and health counters. It reports the AP's own model, firmware, kernel, uptime and wireless-interface data, plus each associated station's interface, band, RSSI, noise, SNR, link rates and connection duration. Values absent from the device output remain `null`; the collector never substitutes zero. Set `accessPoint.legacySSH` to `true` only for an AP whose verified host key requires old Dropbear/OpenSSH algorithms (`ssh-rsa` and `diffie-hellman-group14-sha1`). That option still requires strict host-key verification and dedicated-key authentication; password login and user-supplied commands are not supported.
+
+Build and check locally with:
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+go build -o homelab-collector ./cmd/collector
+```
+
+`/api/v1/health` reports storage readiness. `/api/v1/traffic/current`, `/api/v1/traffic/days`, `/api/v1/traffic/{date}`, `/api/v1/traffic/history`, `/api/v1/traffic/samples`, and `/api/v1/telemetry` are read-only. A history result marks missing snapshots, resets, frozen counters, and partial ranges instead of filling gaps with zero. Telemetry values are cleared after their freshness window. The telemetry `accessPoint` object separates AP-reported identity and `radios` from the per-client station fields in `clients`; an unqueried interface reports no client count rather than an invented zero.
+
+`/api/v1/speed` only reports whether external speed tests are enabled. `/api/v1/speed/ping`, `/api/v1/speed/download`, `/api/v1/speed/upload`, and `/api/v1/speed/wan` require a per-request manual marker. The WAN path uses a fixed Cloudflare hostname, has a 20-second whole-run timeout, bounds each transfer, rejects redirects, and does not inherit the host proxy or browser credentials.
+
+The systemd unit is an example only. Nothing in this directory deploys or modifies a home device.

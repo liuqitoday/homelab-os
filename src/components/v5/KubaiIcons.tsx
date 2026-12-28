@@ -10,6 +10,7 @@ import React, { useEffect, useId, useRef } from "react";
 import type { KubaiIconComponent, KubaiIconProps } from "kubai-icons-react";
 
 import KActivity from "kubai-icons-react/line/icons/activity";
+import KContrast from "kubai-icons-react/line/icons/contrast";
 import KArchive from "kubai-icons-react/line/icons/archive";
 import KArrowDown from "kubai-icons-react/line/icons/arrow-down";
 import KArrowLeft from "kubai-icons-react/line/icons/arrow-left";
@@ -125,6 +126,7 @@ function makeIcon(Comp: KubaiIconComponent, defaultVariant: UIIconProps["variant
 
 // Navigation & Module Icons (support dynamic variant={active ? "fill" : "outline"})
 export const IconTopology = makeIcon(KShare2);
+export const IconTheme = makeIcon(KContrast);
 export const IconNetwork = makeIcon(KNetwork);
 export const IconLaptop = makeIcon(KLaptop);
 export const IconCpu = makeIcon(KCpu);

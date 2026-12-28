@@ -53,6 +53,8 @@ function phone(t, read = async () => next) {
 test("only production HomeLab HTML with both hashed entry files identifies a build", () => {
   assert.ok(previous);
   assert.notEqual(next, previous);
+  assert.ok(shellKey(shell("/console/assets/index-new.js", "/console/assets/index-a.css")));
+  assert.equal(shellKey(shell("/console/assets/index-new.js", "/assets/index-a.css")), null);
   assert.notEqual(shellKey(shell(undefined, "/assets/index-b.css")), previous);
   assert.equal(shellKey(shell("/src/main.tsx")), null);
   assert.equal(shellKey(shell("//other/assets/index-a.js")), null);
