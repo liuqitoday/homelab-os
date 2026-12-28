@@ -95,9 +95,13 @@ func (c Config) proxy(ctx context.Context) *Proxy {
 		}
 		if get(ctx, reader, base+"/proxies", key, &groups) {
 			name := p.Group
+			selected := false
 			for range 12 {
 				v, ok := groups.Proxies[name]
 				if !ok {
+					if selected && providerNode(ctx, base, key, name) {
+						out.Node = name
+					}
 					break
 				}
 				if v.Now == "" {
@@ -106,12 +110,33 @@ func (c Config) proxy(ctx context.Context) *Proxy {
 					}
 					break
 				}
+				selected = true
 				name = v.Now
 			}
 		}
 	}
 	return out
 }
+
+func providerNode(ctx context.Context, base, key, name string) bool {
+	var providers struct {
+		Providers map[string]struct {
+			Proxies []struct{ Name, Type string }
+		}
+	}
+	if !get(ctx, reader, base+"/providers/proxies", key, &providers) {
+		return false
+	}
+	for _, provider := range providers.Providers {
+		for _, node := range provider.Proxies {
+			if node.Name == name && node.Type != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func playlist(ctx context.Context, endpoint string) *bool {
 	if !privateURL(endpoint) {
 		return nil
