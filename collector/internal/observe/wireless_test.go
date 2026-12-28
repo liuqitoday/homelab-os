@@ -250,3 +250,39 @@ func TestLegacySSHIsExplicitAndWirelessProbeIsFixed(t *testing.T) {
 		t.Fatalf("wireless probe unexpectedly includes credentials or the oversized trafficd dump: %q", command)
 	}
 }
+
+func TestSSHControlPathIsIsolatedPerProbe(t *testing.T) {
+	regular := Target{Address: "192.0.2.10", IdentityFile: "/keys/gateway", KnownHostsFile: "/keys/known_hosts"}
+	paths := map[string]probe{}
+	for _, p := range []probe{archive, interfaces, clients, firewall, wireless} {
+		args, err := regular.sshArgs(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, option := range []string{"-oControlMaster=auto", "-oControlPersist=15s"} {
+			if !slices.Contains(args, option) {
+				t.Fatalf("ssh args missing %q for probe %d", option, p)
+			}
+		}
+		path := ""
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "-oControlPath=") {
+				path = strings.TrimPrefix(arg, "-oControlPath=")
+				break
+			}
+		}
+		if path == "" {
+			t.Fatalf("ssh args missing control path for probe %d", p)
+		}
+		if !strings.HasPrefix(path, "/run/homelab/%C-") {
+			t.Errorf("control path for probe %d does not use the private runtime hash: %q", p, path)
+		}
+		if strings.Contains(path, regular.Address) || strings.Contains(path, regular.IdentityFile) {
+			t.Errorf("control path for probe %d exposes target details: %q", p, path)
+		}
+		if previous, exists := paths[path]; exists {
+			t.Errorf("probes %d and %d share control path %q", previous, p, path)
+		}
+		paths[path] = p
+	}
+}

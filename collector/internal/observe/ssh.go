@@ -64,6 +64,14 @@ var commands = map[probe]string{
 	wireless:   `echo __BOARD__; ubus call system board 2>/dev/null || :; echo __IWINFO__; iwinfo 2>/dev/null || :; echo __STATIONS__; for radio in wl0 wl1 wl5 wl9 wl13 wl14 wl15 wl16 wl17 wl18 wl19; do echo "__IF__ $radio"; iwinfo "$radio" assoclist 2>/dev/null || :; done; echo __UPTIME__; cat /proc/uptime 2>/dev/null || :; echo __HEALTH__; cat /proc/loadavg /proc/meminfo /proc/stat; cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || :`,
 }
 
+var probeSlots = map[probe]string{
+	archive:    "archive",
+	interfaces: "interfaces",
+	clients:    "clients",
+	firewall:   "firewall",
+	wireless:   "wireless",
+}
+
 func (t Target) Validate() error {
 	if t.Address == "" {
 		return nil
@@ -95,10 +103,11 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 func (t Target) sshArgs(p probe) ([]string, error) {
 	cmd, ok := commands[p]
-	if !ok || t.Address == "" {
+	slot, slotOK := probeSlots[p]
+	if !ok || !slotOK || t.Address == "" {
 		return nil, errors.New("unconfigured probe")
 	}
-	args := []string{"-F", "/dev/null", "-nT", "-oBatchMode=yes", "-oPasswordAuthentication=no", "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + t.KnownHostsFile, "-oConnectTimeout=4", "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oControlMaster=auto", "-oControlPersist=15s", "-oControlPath=/run/homelab/%C"}
+	args := []string{"-F", "/dev/null", "-nT", "-oBatchMode=yes", "-oPasswordAuthentication=no", "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + t.KnownHostsFile, "-oConnectTimeout=4", "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oControlMaster=auto", "-oControlPersist=15s", "-oControlPath=/run/homelab/%C-" + slot}
 	if t.LegacySSH {
 		// Some older Dropbear builds expose only legacy SSH algorithms.
 		// Host verification and key-only authentication remain mandatory.
