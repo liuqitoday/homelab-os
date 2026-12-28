@@ -220,6 +220,26 @@ func TestLegacySSHIsExplicitAndWirelessProbeIsFixed(t *testing.T) {
 			t.Errorf("legacy ssh args missing %q: %v", option, args)
 		}
 	}
+	destination := -1
+	for i, arg := range args {
+		if arg == "root@192.0.2.10" {
+			destination = i
+			break
+		}
+	}
+	if destination < 0 {
+		t.Fatalf("ssh args missing destination: %v", args)
+	}
+	for _, option := range []string{
+		"-oHostKeyAlgorithms=+ssh-rsa",
+		"-oPubkeyAcceptedAlgorithms=+ssh-rsa",
+		"-oKexAlgorithms=+diffie-hellman-group14-sha1",
+		"-oCiphers=+aes128-ctr",
+	} {
+		if slices.Index(args[:destination], option) < 0 {
+			t.Errorf("legacy ssh option %q must precede destination: %v", option, args)
+		}
+	}
 	command := commands[wireless]
 	for _, marker := range []string{"__BOARD__", "__IWINFO__", "__STATIONS__", "__UPTIME__", "__HEALTH__"} {
 		if !strings.Contains(command, marker) {

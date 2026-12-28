@@ -98,7 +98,7 @@ func (t Target) sshArgs(p probe) ([]string, error) {
 	if !ok || t.Address == "" {
 		return nil, errors.New("unconfigured probe")
 	}
-	args := []string{"-F", "/dev/null", "-nT", "-oBatchMode=yes", "-oPasswordAuthentication=no", "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + t.KnownHostsFile, "-oConnectTimeout=4", "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oControlMaster=auto", "-oControlPersist=15s", "-oControlPath=/run/homelab/%C", "-i", t.IdentityFile, "root@" + t.Address, cmd}
+	args := []string{"-F", "/dev/null", "-nT", "-oBatchMode=yes", "-oPasswordAuthentication=no", "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + t.KnownHostsFile, "-oConnectTimeout=4", "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oControlMaster=auto", "-oControlPersist=15s", "-oControlPath=/run/homelab/%C"}
 	if t.LegacySSH {
 		// Some older Dropbear builds expose only legacy SSH algorithms.
 		// Host verification and key-only authentication remain mandatory.
@@ -109,6 +109,7 @@ func (t Target) sshArgs(p probe) ([]string, error) {
 			"-oCiphers=+aes128-ctr",
 		)
 	}
+	args = append(args, "-i", t.IdentityFile, "root@"+t.Address, cmd)
 	return args, nil
 }
 
