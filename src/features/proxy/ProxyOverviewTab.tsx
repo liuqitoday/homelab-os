@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import { DeviceIcon } from "../../components/DeviceIcon";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { LiveRefresh, historyInterval, pollVisible } from "../../engine/visiblePolling";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { IconSearch as Search } from "../../components/v5/KubaiIcons";
 import KubaiBot from "kubai-icons-react/duotone/icons/bot";
 import KubaiCloud from "kubai-icons-react/duotone/icons/cloud";
@@ -358,7 +359,7 @@ function ProxyRankTable({
         </div>
       </div>
 
-      <div aria-busy={refreshing} className="u5-swap overflow-x-auto">
+      <div aria-busy={refreshing} className="u5-swap min-w-0">
         <table className="u5-table u5-ranks w-full table-fixed">
           <colgroup>
             <col />
@@ -380,11 +381,11 @@ function ProxyRankTable({
                       ? tr("出口节点 / 策略")
                       : tr("局域网终端")}
               </th>
-              {rankTab === "domains" && <th title={tr("直连按目标 IP，代理按出口节点归因")}>{tr("归属地区")}</th>}
+              {rankTab === "domains" && <th title={tr("按原始目标 IP 归属")}>{tr("归属地区")}</th>}
               <th>{tr("路由方式")}</th>
               <th>{tr("流量占比")}</th>
               <th className="text-right">{tr("上传 / 下载")}</th>
-              <th className="text-right">{tr("连接")}</th>
+              <th className="text-right" title={tr("首次观测的连接数")}>{tr("连接")}</th>
               <th className="text-right">{tr("{0} 累计", analyticsWin.toUpperCase())}</th>
             </tr>
           </thead>
@@ -416,8 +417,8 @@ function ProxyRankTable({
                     </td>
                     {rankTab === "domains" && (
                       <td
-                        className="whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]"
-                        title={row.country ? (row.isProxy ? tr("{0}（出口归因）", regionLabel(row.country)) : regionLabel(row.country)) : undefined}
+                        className="truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]"
+                        title={row.country ? regionLabel(row.country) : undefined}
                       >
                         {row.country ? (
                           <span className="inline-flex items-center gap-1.5">
@@ -431,13 +432,13 @@ function ProxyRankTable({
                     )}
                     <td>
                       <span
-                        className={`u5-badge max-w-full whitespace-normal [overflow-wrap:anywhere] ${
-                          row.isProxy
+                        className={`u5-badge max-w-full truncate ${
+                          row.proxyBytes && !row.isProxy ? "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]" : row.isProxy
                             ? "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]"
                             : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
                         }`}
                       >
-                        {row.egress || (row.isProxy ? tr("代理") : tr("直连"))}
+                        {(row.proxyBytes ?? 0) > 0 && !row.isProxy ? tr("混合") : row.egress || (row.isProxy ? tr("代理") : tr("直连"))}
                       </span>
                     </td>
                     <td>
@@ -447,7 +448,7 @@ function ProxyRankTable({
                           style={{
                             width: `${pct.toFixed(1)}%`,
                             minWidth: row.total > 0 ? "2px" : undefined,
-                            background: row.isProxy ? "var(--u5-blue)" : "var(--u5-ok)",
+                            background: row.isProxy ? "var(--u5-blue)" : row.proxyBytes ? "var(--u5-ink-3)" : "var(--u5-ok)",
                           }}
                         />
                       </div>
@@ -457,7 +458,7 @@ function ProxyRankTable({
                       <span className="text-[var(--rate-down)]">↓{fmtBytes(row.down)}</span>
                     </td>
                     <td className="u5-mono text-right text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-                      {row.conns > 0 ? fmtCount(row.conns) : "-"}
+                      {fmtCount(row.conns)}
                     </td>
                     <td className="u5-mono text-right font-semibold text-[var(--u5-ink)]">{fmtBytes(row.total)}</td>
                   </tr>
@@ -469,6 +470,17 @@ function ProxyRankTable({
       </div>
     </section>
   );
+}
+
+function ProxyReading({ snap }: { snap: NetworkSnapshot }) {
+  const live = useContext(LiveRefresh);
+  const last = snap.mihomo.proxyRates.at(-1);
+  if (!live || !last || snap.mihomo.proxyRateMbps == null) return <span className="text-[var(--u5-ink-3)]">{live && !last ? tr("等待采样") : "—"}</span>;
+  const format = (bytes: number) => bytes > 0 && bytes < 125 ? `${Math.ceil(bytes * 8)} bps` : fmtMbps(bytes * 8 / 1e6);
+  return <span className="inline-flex flex-wrap gap-x-3">
+    <span className="whitespace-nowrap text-[var(--rate-up)]">↑ {format(last.up)}</span>
+    <span className="whitespace-nowrap text-[var(--rate-down)]">↓ {format(last.down)}</span>
+  </span>;
 }
 
 function ProxyOverviewMobile({
@@ -533,14 +545,14 @@ function ProxyOverviewMobile({
         ]}
       />
       <div aria-busy={refreshing} className="u5-swap grid grid-cols-2 gap-2">
-        <div className="flex items-center justify-between gap-2 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-3 py-2">
+        <div className="flex flex-col items-center gap-1 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-2 py-2">
           <span className="inline-flex items-center gap-1.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--u5-blue)]" />
             {tr("代理累计")}
           </span>
           <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-blue)]">{proxyTotal}</span>
         </div>
-        <div className="flex items-center justify-between gap-2 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-3 py-2">
+        <div className="flex flex-col items-center gap-1 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-2 py-2">
           <span className="inline-flex items-center gap-1.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--u5-ok)]" />
             {tr("直连累计")}
@@ -582,7 +594,7 @@ function ProxyOverviewMobile({
         <div className="flex items-center justify-between gap-2">
           <span className="u5-sec-title">{tr("代理实时吞吐")}</span>
           <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-blue)]">
-            {tr("实时代理 {0}", fmtMbps(snap.mihomo.proxyRateMbps))}
+            <ProxyReading snap={snap} />
           </span>
         </div>
         <div className="u5-mono flex flex-wrap items-center justify-between gap-2 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
@@ -599,6 +611,7 @@ function ProxyOverviewMobile({
             downSeries={proxyDownSeries}
             upSeries={proxyUpSeries}
             xLabels={[]}
+            timeLabels={snap.mihomo.proxyRates.map((r) => r ? formatChartStartClock([r]) : "")}
             height={108}
           />
         </div>
@@ -677,7 +690,7 @@ function ProxyOverviewMobile({
                     style={{
                       width: `${sharePct.toFixed(1)}%`,
                       minWidth: row.total > 0 ? "2px" : undefined,
-                      background: row.isProxy ? "var(--u5-blue)" : "var(--u5-ok)",
+                      background: row.isProxy ? "var(--u5-blue)" : row.proxyBytes ? "var(--u5-ink-3)" : "var(--u5-ok)",
                     }}
                   />
                 </div>
@@ -718,6 +731,7 @@ export function ProxyOverviewTab({
     data: null,
     failed: false,
   });
+  const live = useContext(LiveRefresh);
   const reportCache = useRef(new Map<AnalyticsWin, LiveTrafficAnalyticsResponse>());
   const [rankTab, setRankTab] = useState<RankTab>("domains");
   const [rankQuery, setRankQuery] = useState("");
@@ -725,19 +739,22 @@ export function ProxyOverviewTab({
 
   useEffect(() => {
     setRegionCode({ selected: "", hovered: "" });
-    // Keep the previous period on screen until the new one is ready; a period seen before shows at once.
-    const cached = reportCache.current.get(analyticsWin);
-    setReportState((prev) => ({ data: cached ?? prev.data, failed: false }));
-    const ctrl = new AbortController();
-    void fetchLiveTrafficAnalytics(analyticsWin, "", "", ctrl.signal).then((res) => {
+    setReportState((prev) => ({ data: reportCache.current.get(analyticsWin) ?? prev.data, failed: false }));
+    let pending: AbortController | undefined;
+    return pollVisible(async () => {
+      const ctrl = new AbortController();
+      pending = ctrl;
+      const res = await fetchLiveTrafficAnalytics(analyticsWin, "", "", ctrl.signal);
       if (ctrl.signal.aborted) return;
       if (res && windowTotals(res, analyticsWin)) {
         reportCache.current.set(analyticsWin, res);
         setReportState({ data: res, failed: false });
-      } else if (!cached) setReportState({ data: null, failed: true });
-    });
-    return () => ctrl.abort();
-  }, [analyticsWin]);
+      } else {
+        reportCache.current.delete(analyticsWin);
+        setReportState({ data: null, failed: true });
+      }
+    }, () => pending?.abort(), historyInterval(analyticsWin, 12_000), live);
+  }, [analyticsWin, live]);
 
   // Labels follow the period the figures belong to, not the one still loading.
   const shownWin = (reportState.data?.window as AnalyticsWin | undefined) ?? analyticsWin;
@@ -795,8 +812,8 @@ export function ProxyOverviewTab({
     return Math.max(1, activeRankRows.reduce((acc, r) => acc + r.total, 0));
   }, [analytics, activeRankRows]);
 
-  const proxyTotal = totals ? fmtGb(totals.proxy) : "—";
-  const directTotal = totals ? fmtGb(totals.direct) : "—";
+  const proxyTotal = totals ? fmtBytes(totals.proxy * 1073741824) : "—";
+  const directTotal = totals ? fmtBytes(totals.direct * 1073741824) : "—";
   const proxySharePct =
     totals && totals.proxy + totals.direct > 0
       ? Math.round((totals.proxy / (totals.proxy + totals.direct)) * 1000) / 10
@@ -883,7 +900,7 @@ export function ProxyOverviewTab({
                 {liveSpanLabel}
               </span>
               <span className="u5-mono text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)]">
-                {tr("实时 {0}", fmtMbps(snap.mihomo.proxyRateMbps))}
+                <ProxyReading snap={snap} />
               </span>
             </div>
             <div className="u5-mono flex flex-wrap items-center gap-2 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
@@ -898,6 +915,7 @@ export function ProxyOverviewTab({
               downSeries={proxyDownSeries}
               upSeries={proxyUpSeries}
               xLabels={[]}
+              timeLabels={snap.mihomo.proxyRates.map((r) => r ? formatChartStartClock([r]) : "")}
               height={164}
             />
           </div>

@@ -4,7 +4,6 @@ import {
   IconTimeMachine as TimeMachine,
   IconContainer as Container,
   IconCpu as Cpu,
-  IconSpeed as Speed,
   IconLaptop as Laptop,
   IconSearch as Search,
   IconTopology as Topology,
@@ -48,7 +47,6 @@ export interface OverviewMobileProps {
   onOpenClientDetail: (id: string) => void;
   onOpenTopology: () => void;
   onOpenProxy: () => void;
-  onOpenSpeed: () => void;
   onOpenDocker: () => void;
   onOpenEvents: () => void;
 }
@@ -72,7 +70,6 @@ export function OverviewMobile({
   onOpenClientDetail,
   onOpenTopology,
   onOpenProxy,
-  onOpenSpeed,
   onOpenDocker,
   onOpenEvents,
 }: OverviewMobileProps) {
@@ -214,15 +211,6 @@ export function OverviewMobile({
           fallbackDirectMs={snap.router.wan1LatencyMs}
           fallbackProxyMs={usLatency}
         />
-
-        <button
-          type="button"
-          onClick={onOpenSpeed}
-          className="mt-0.5 flex h-[42px] w-full items-center justify-center gap-2 rounded-[var(--u5-r-panel)] bg-[var(--u5-subtle)] text-[length:var(--u5-fs-md)] font-medium text-[var(--u5-blue)] transition active:bg-[var(--u5-hover)]"
-        >
-          <Speed size={16} strokeWidth={1.9} />
-          <span>{tr("一键测速")}</span>
-        </button>
       </section>
 
       <section className="u5-m-card flex flex-col gap-3 p-4">

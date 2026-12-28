@@ -57,7 +57,7 @@ export const TrafficRegions = memo(function TrafficRegions({
   activeCode,
   onSelectCode,
 }: {
-  data: Pick<LiveTrafficAnalyticsResponse, "summary" | "countries" | "countryRates" | "countryRatesAt" | "window">;
+  data: Pick<LiveTrafficAnalyticsResponse, "summary" | "countries" | "countryRates" | "countryRatesAt" | "observedSeconds" | "window">;
   headerAction?: ReactNode;
   subHeader?: ReactNode;
   hideWindowBadge?: boolean;
@@ -101,8 +101,8 @@ export const TrafficRegions = memo(function TrafficRegions({
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          <h2 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]" title={tr("直连按目标 IP，代理按出口节点归因")}>
-            {tr("流量归属地区")}{" "}<span className="u5-mono text-[length:var(--u5-fs-sm)] font-normal text-[var(--u5-ink-3)]">{rows.length}</span>
+          <h2 className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]" title={tr("按原始目标 IP 归属")}>
+            {tr("访问地区")}{" "}<span className="u5-mono text-[length:var(--u5-fs-sm)] font-normal text-[var(--u5-ink-3)]">{rows.length}</span>
           </h2>
           <div className="flex items-center gap-2.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
             <span className="inline-flex items-center gap-1"><i className="h-0.5 w-3 rounded-full bg-[var(--u5-ok)]" />{tr("直连")}</span>
@@ -113,6 +113,11 @@ export const TrafficRegions = memo(function TrafficRegions({
         {headerAction && <div className="flex shrink-0 items-center">{headerAction}</div>}
       </header>
 
+      {data.observedSeconds != null && (
+        <div className="u5-mono mt-1 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
+          {data.observedSeconds < 60 ? tr("已采样 {0} 秒", data.observedSeconds) : data.observedSeconds < 3600 ? tr("已采样 {0} 分钟", Math.floor(data.observedSeconds / 60)) : tr("已采样 {0} 小时", (data.observedSeconds / 3600).toFixed(1))}
+        </div>
+      )}
       {subHeader && <div className="mt-2.5 flex flex-col gap-2.5">{subHeader}</div>}
 
       <div aria-busy={busy} className={`u5-swap mt-2.5 grid min-w-0 grid-cols-1 items-center gap-x-6 gap-y-3 ${expandable ? "@[740px]:grid-cols-[minmax(0,1.22fr)_minmax(360px,1fr)]" : "@[690px]:grid-cols-[minmax(0,1.25fr)_minmax(304px,1fr)]"}`}>
@@ -153,11 +158,11 @@ export const TrafficRegions = memo(function TrafficRegions({
               )}
               <thead>
                 <tr className="border-b border-[var(--u5-hairline)] text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)] [&>th]:py-1.5 [&>th]:font-medium">
-                  <th className="text-left" title={tr("直连按目标 IP，代理按出口节点归因")}>{tr("归属地区")}</th>
+                  <th className="text-left" title={tr("按原始目标 IP 归属")}>{tr("归属地区")}</th>
                   <th>{tr("直连")}</th>
                   <th>{tr("代理")}</th>
                   {expandable && <th>{tr("占比")}</th>}
-                  <th>{tr("连接")}</th>
+                  <th title={tr("首次观测的连接数")}>{tr("连接")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--u5-hairline)]">
@@ -180,7 +185,7 @@ export const TrafficRegions = memo(function TrafficRegions({
                           className={`flex w-full items-center gap-1.5 text-left leading-[18px] ${
                             isRowActive ? "text-[var(--u5-blue)]" : "text-[var(--u5-ink)]"
                           }`}
-                          title={r.proxy > 0 ? tr("{0}（代理含出口归因）", r.label) : r.label}
+                          title={r.label}
                           aria-pressed={isRowActive}
                           onClick={() => {
                             const next = isRowActive ? "" : r.code;

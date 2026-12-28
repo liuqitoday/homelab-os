@@ -1,0 +1,21 @@
+[Unit]
+Description=Produce one HomeLab container snapshot
+
+[Service]
+ExecStart=/opt/homelab-os/docker-snapshot
+StandardInput=socket
+StandardOutput=socket
+DynamicUser=yes
+SupplementaryGroups=docker
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+RuntimeMaxSec=5s
+TasksMax=24
+MemoryMax=40M
+CPUQuota=50%

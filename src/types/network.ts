@@ -386,7 +386,20 @@ export type DockerContainerStatus =
   | "stopped"
   | "unknown";
 
+export interface ServerStatus {
+  cpu?: number | null;
+  load?: number | null;
+  temperature?: number | null;
+  memUsed?: number | null;
+  memTotal?: number | null;
+  diskUsed?: number | null;
+  diskTotal?: number | null;
+  diskFree?: number | null;
+}
+
 export interface DockerContainer {
+  upBps?: number;
+  downBps?: number;
   id: string;
   name: string;
   image: string;
@@ -560,6 +573,7 @@ export interface NetworkSnapshot {
     txMbps?: number;
   };
   storage: StorageDrive[];
+  server?: ServerStatus;
   docker: DockerContainer[];
   dockerAvailable?: boolean;
   plugins: SystemPlugin[];

@@ -65,7 +65,7 @@ const VALID_TABS: Record<V5Module, readonly string[]> = {
   policy: ["zones", "unified", "device"] satisfies readonly PolicySubTab[],
   console: ["main"],
   speed: ["wan", "lan", "proxy"] satisfies readonly SpeedMode[],
-  docker: ["main"],
+  docker: ["main", "containers", "storage"],
   drive: ["usage", "files", "wake", "smart", "samba"] satisfies readonly DriveSection[],
   // "main" is the index on phones and the first section on desktop.
   settings: ["main", "firewall", "wan", "lan", "dns", "portforward", "ddns", "vpn", "sqm", "crontab", "ai", "system"] satisfies readonly ("main" | SettingKey)[],

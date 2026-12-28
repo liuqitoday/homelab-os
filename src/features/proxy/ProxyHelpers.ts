@@ -78,6 +78,7 @@ export function formatPeakMbpsLabel(val: number): string {
   if (val >= 1000) return `${(val / 1000).toFixed(2)} Gbps`;
   if (val >= 100) return `${val.toFixed(0)} Mbps`;
   if (val >= 1) return `${val.toFixed(1)} Mbps`;
+  if (val < 0.001) return `${Math.ceil(val * 1e6)} bps`;
   return `${Math.round(val * 1000)} Kbps`;
 }
 

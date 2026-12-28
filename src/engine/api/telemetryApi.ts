@@ -245,6 +245,7 @@ export interface LiveCountryRate {
 }
 
 export interface LiveTrafficAnalyticsResponse {
+  observedSeconds?: number;
   countries?: Record<string, { direct: number; proxy: number; down?: number; up?: number; conns: number }> | null;
   countryRates?: Record<string, LiveCountryRate> | null;
   countryRatesAt?: number;

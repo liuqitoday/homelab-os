@@ -1182,7 +1182,27 @@ body input[type="range"]::-webkit-slider-thumb {
 @container (width < 940px) { .u5-active-strip > button:nth-child(n+7) { display: none; } }
 @container (width < 700px) { .u5-active-strip > button:nth-child(n+5) { display: none; } }
 @container (width < 464px) { .u5-active-strip > button:nth-child(n+4) { display: none; } }
-.u5-ranks th.text-right { text-align: right; }
+.u5-ranks th.text-right, .u5-containers th.text-right { text-align: right; }
+.u5-ranks .u5-badge { display: block; width: fit-content; max-width: 100%; }
+.u5-region-domains :is(th,td) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u5-region-domains th:first-child { width: 30%; }
+.u5-region-domains th:nth-child(4) { width: 24%; }
+@media (max-width: 66rem) {
+  .u5-ranks :is(col, th, td):nth-last-child(4),
+  .u5-ranks :is(col, th, td):nth-last-child(2) { display: none; }
+  .u5-ranks col:nth-last-child(3) { width: 90px; }
+  .u5-ranks td:nth-last-child(3) span { display: block; }
+  .u5-ranks col:nth-last-child(5) { width: 20%; }
+  .u5-ranks col:nth-last-child(6):not(:first-child) { width: 16%; }
+  .u5-containers.u5-table :is(th, td) { padding-inline: 6px; }
+}
+@media (max-width: 68rem) {
+  .u5-region-domains :is(td, th):is(:nth-child(2), :nth-child(3)) { display:none; }
+  .u5-region-domains th:first-child { width: 46%; }
+  .u5-region-domains th:nth-child(4) { width: 34%; }
+  .u5-region-domains td:nth-child(4) span { display:block; }
+  .u5-region-domains.u5-table :is(th, td) { padding-inline: 3px; }
+}
 @media (max-width: 79.999rem) {
   .u5-ranks.u5-table :is(th, td) { padding-inline: 4px; }
 }

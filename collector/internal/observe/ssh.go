@@ -33,11 +33,14 @@ type Config struct {
 	OpenClash struct {
 		URL        string `json:"url"`
 		SecretFile string `json:"secretFile"`
+		CountryDB  string `json:"countryDB,omitempty"`
 		Group      string `json:"group"`
 	} `json:"openClash"`
-	PlaylistURL  string `json:"playlistURL"`
-	DockerSocket string `json:"dockerSocket"`
-	PingTarget   string `json:"pingTarget"`
+	PlaylistURL    string            `json:"playlistURL"`
+	DockerFeed     string            `json:"dockerFeed,omitempty"`
+	ContainerLinks map[string]string `json:"containerLinks,omitempty"`
+	DockerSocket   string            `json:"dockerSocket"`
+	PingTarget     string            `json:"pingTarget"`
 }
 type Node struct {
 	ID     string `json:"id"`

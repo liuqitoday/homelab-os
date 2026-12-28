@@ -6,13 +6,11 @@ import (
 	"errors"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -67,10 +65,15 @@ type ProxyFlow struct {
 }
 
 type proxyTrafficCounters struct {
-	upload   uint64
-	download uint64
-	isProxy  bool
-	unknown  bool
+	upload                   uint64
+	download                 uint64
+	isProxy                  bool
+	unknown                  bool
+	started                  time.Time
+	direct                   bool
+	ip                       netip.Addr
+	host, rule, exit, source string
+	counted                  bool
 }
 
 type proxyTrafficSnapshot struct {
@@ -92,13 +95,6 @@ type Proxy struct {
 	// A nil element records an interval without two valid monotonic snapshots.
 	Rates    []*Rate               `json:"rates,omitempty"`
 	snapshot *proxyTrafficSnapshot `json:"-"`
-}
-type Container struct {
-	ID     string  `json:"-"`
-	Name   string  `json:"name"`
-	Image  string  `json:"image"`
-	State  string  `json:"state"`
-	Memory *uint64 `json:"memory"`
 }
 
 func privateURL(s string) bool {
@@ -217,8 +213,8 @@ type rawProxyConnection struct {
 		Network         string          `json:"network"`
 		DestinationPort json.RawMessage `json:"destinationPort"`
 	} `json:"metadata"`
-	Upload      uint64          `json:"upload"`
-	Download    uint64          `json:"download"`
+	Upload      *uint64         `json:"upload"`
+	Download    *uint64         `json:"download"`
 	Start       json.RawMessage `json:"start"`
 	Chains      []string        `json:"chains"`
 	Rule        string          `json:"rule"`
@@ -561,13 +557,20 @@ func proxyConnectionCounters(raw []rawProxyConnection) map[string]proxyTrafficCo
 	out := make(map[string]proxyTrafficCounters, len(raw))
 	for _, conn := range raw {
 		id := proxyFlowID(conn.ID)
-		if id == "" {
+		if _, dup := out[id]; id == "" || dup || conn.Upload == nil || conn.Download == nil {
+			out[id] = proxyTrafficCounters{unknown: true}
 			continue
 		}
 		egress, isProxy := proxyEgress(conn.Chains)
+		var started time.Time
+		if len(conn.Start) > 0 {
+			_ = json.Unmarshal(conn.Start, &started)
+		}
+		ip, _ := netip.ParseAddr(conn.Metadata.DestinationIP)
 		out[id] = proxyTrafficCounters{
-			upload:   conn.Upload,
-			download: conn.Download,
+			started: started, direct: egress == "DIRECT", ip: ip.Unmap(), exit: egress, host: proxyText(conn.Metadata.Host, 253), rule: proxyText(conn.Rule, 128), source: proxySourceIP(conn.Metadata.SourceIP),
+			upload:   *conn.Upload,
+			download: *conn.Download,
 			isProxy:  isProxy,
 			unknown:  egress == "",
 		}
@@ -583,7 +586,7 @@ func proxyFlows(raw []rawProxyConnection) ([]ProxyFlow, bool) {
 			break
 		}
 		id := proxyFlowID(conn.ID)
-		if id == "" {
+		if id == "" || conn.Upload == nil || conn.Download == nil {
 			continue
 		}
 		egress, isProxy := proxyEgress(conn.Chains)
@@ -600,8 +603,8 @@ func proxyFlows(raw []rawProxyConnection) ([]ProxyFlow, bool) {
 			RulePayload:  proxyText(conn.RulePayload, maxProxyFlowText),
 			Egress:       egress,
 			IsProxy:      isProxy,
-			DownloadMB:   math.Round(float64(conn.Download)/(1<<20)*1000) / 1000,
-			UploadMB:     math.Round(float64(conn.Upload)/(1<<20)*1000) / 1000,
+			DownloadMB:   math.Round(float64(*conn.Download)/(1<<20)*1000) / 1000,
+			UploadMB:     math.Round(float64(*conn.Upload)/(1<<20)*1000) / 1000,
 		})
 	}
 	if len(out) == 0 {
@@ -631,45 +634,19 @@ func playlist(ctx context.Context, endpoint string) *bool {
 	return &ok
 }
 
-var dockerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-func containers(ctx context.Context, socket string) []Container {
-	if socket == "" {
-		return nil
-	}
-	dial := net.Dialer{Timeout: time.Second}
-	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial.DialContext(ctx, "unix", socket) }}, Timeout: 2 * time.Second, CheckRedirect: noRedirect}
-	defer client.CloseIdleConnections()
-	var list []struct {
-		ID           string
-		Names        []string
-		Image, State string
-	}
-	if !get(ctx, client, "http://docker/containers/json?all=1", "", &list) || list == nil {
-		return nil
-	}
-	out := []Container{}
-	for i, v := range list {
-		if len(v.Names) == 0 || !dockerID.MatchString(v.ID) {
-			continue
-		}
-		d := Container{ID: v.ID, Name: strings.TrimPrefix(v.Names[0], "/"), Image: v.Image, State: v.State}
-		if v.State == "running" && i < 32 {
-			var stats struct {
-				Memory struct{ Usage *uint64 } `json:"memory_stats"`
-			}
-			if get(ctx, client, "http://docker/containers/"+v.ID+"/stats?stream=false&one-shot=true", "", &stats) {
-				d.Memory = stats.Memory.Usage
-			}
-		}
-		out = append(out, d)
-	}
-	return out
-}
 func (c Config) Validate() error {
-	for _, path := range []string{c.DockerSocket, c.OpenClash.SecretFile} {
+	for _, path := range []string{c.DockerSocket, c.DockerFeed, c.OpenClash.SecretFile, c.OpenClash.CountryDB} {
 		if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 			return errors.New("absolute local paths required")
+		}
+	}
+	if c.DockerSocket != "" && c.DockerFeed != "" {
+		return errors.New("choose one container source")
+	}
+	for _, u := range c.ContainerLinks {
+		v, err := url.Parse(u)
+		if err != nil || !privateURL(u) || v.RawQuery != "" || v.Fragment != "" {
+			return errors.New("private container links required")
 		}
 	}
 	parents := map[string]string{}

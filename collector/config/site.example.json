@@ -28,10 +28,13 @@
     "openClash": {
       "url": "",
       "secretFile": "",
-      "group": ""
+      "group": "",
+      "countryDB": ""
     },
     "playlistURL": "",
-    "dockerSocket": "/var/run/docker.sock",
+    "dockerSocket": "",
+    "dockerFeed": "",
+    "containerLinks": {},
     "pingTarget": ""
   }
 }

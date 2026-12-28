@@ -38,6 +38,7 @@ type State struct {
 	ClientsOK      bool         `json:"clientsOk"`
 	Topology       []Node       `json:"topology"`
 	Proxy          *Proxy       `json:"proxy"`
+	Host           *HostStatus  `json:"-"`
 	Containers     []Container  `json:"containers"`
 }
 type Monitor struct {
@@ -46,11 +47,13 @@ type Monitor struct {
 	mu       sync.Mutex
 	state    State
 	previous [4]*counters
-	last     [5]time.Time
+	last     [6]time.Time
 
-	leased, wifi  map[string]Client
-	proxyPrevious *proxyTrafficSnapshot
-	proxyRates    []*Rate
+	leased, wifi   map[string]Client
+	proxyPrevious  *proxyTrafficSnapshot
+	proxyRates     []*Rate
+	dockerPrevious map[string]DockerSample
+	Analytics      *Analytics
 }
 
 const (
@@ -220,7 +223,7 @@ func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
 			}
 			s.Gateway = health(h, old)
 		}
-		s.Server = localHealth(s.Server)
+
 		s.GatewayMS = ping(ctx, c.Gateway.Address)
 		s.InternetMS = nil
 		s.InternetOnline = nil
@@ -279,19 +282,26 @@ func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
 			}
 		}
 	})
-	run(4, 20, func() {
+	var prev, cur *proxyTrafficSnapshot
+	run(4, 10, func() {
 		proxy := c.proxy(ctx)
 		if ctx.Err() != nil {
 			return
 		}
+		prev = m.proxyPrevious
 		s.Proxy = m.recordProxy(proxy, time.Now())
-		if ctx.Err() != nil {
-			return
-		}
-		s.Containers = containers(ctx, c.DockerSocket)
+		cur = m.proxyPrevious
+	})
+	run(5, 10, func() {
+		s.Server = localHealth(s.Server)
+		s.Host = hostStatus(s.Server)
+		s.Containers, m.dockerPrevious = containerRates(readDocker(ctx, c), m.dockerPrevious, c.ContainerLinks)
 	})
 	wg.Wait()
 	m.merge()
+	if m.Analytics != nil && cur != nil {
+		m.Analytics.record(ctx, prev, cur, s.Clients)
+	}
 	result := *s
 	result.Series = append([]*Rate{}, s.Series...)
 	result.PhysicalSeries = append([]*Rate(nil), s.PhysicalSeries...)
@@ -329,6 +339,12 @@ func (m *Monitor) recordProxy(proxy *Proxy, at time.Time) *Proxy {
 				connections: current.connections,
 			}
 		}
+		if m.proxyPrevious != nil {
+			missing := min(maxObservedRateHistory, int(current.at.Sub(m.proxyPrevious.at).Seconds()/10)-1)
+			if missing > 0 {
+				m.proxyRates = append(m.proxyRates, make([]*Rate, missing)...)
+			}
+		}
 		rate = proxyRateDelta(m.proxyPrevious, current)
 		m.proxyPrevious = current
 	}
@@ -344,76 +360,60 @@ func (m *Monitor) recordProxy(proxy *Proxy, at time.Time) *Proxy {
 	return proxy
 }
 
-func proxyRateDelta(previous, current *proxyTrafficSnapshot) *Rate {
-	if previous == nil || current == nil || previous.at.IsZero() || current.at.IsZero() {
-		return nil
+// Only count a new connection if its start time falls inside this interval.
+// Removed or unclassified connections cannot invalidate other measured bytes.
+func proxyDelta(previous, current *proxyTrafficSnapshot, id string, c proxyTrafficCounters) (uint64, uint64, bool) {
+	if c.unknown || (!c.isProxy && !c.direct) {
+		return 0, 0, false
 	}
-	elapsed := current.at.Sub(previous.at)
-	if elapsed <= 0 || elapsed > maxProxyRateGap {
-		return nil
-	}
-	previousProxy, currentProxy := 0, 0
-	for _, connection := range previous.connections {
-		if connection.unknown {
-			return nil
+	old, ok := previous.connections[id]
+	if !ok {
+		if !c.started.After(previous.at) || c.started.After(current.at) {
+			return 0, 0, false
 		}
-		if connection.isProxy {
-			previousProxy++
-		}
+		return c.upload, c.download, true
 	}
-	for _, connection := range current.connections {
-		if connection.unknown {
-			return nil
-		}
-		if connection.isProxy {
-			currentProxy++
-		}
+	if old.unknown || old.isProxy != c.isProxy || old.direct != c.direct || old.exit != c.exit || !old.started.Equal(c.started) || c.upload < old.upload || c.download < old.download {
+		return 0, 0, false
 	}
-	if previousProxy == 0 && currentProxy == 0 {
-		return &Rate{At: current.at.Unix()}
-	}
-	if previousProxy != currentProxy {
-		return nil
-	}
+	return c.upload - old.upload, c.download - old.download, true
+}
 
-	var upload, download uint64
-	matched := 0
-	for id, before := range previous.connections {
-		if !before.isProxy {
-			continue
-		}
-		after, ok := current.connections[id]
-		if !ok {
-			return nil
-		}
-		if !after.isProxy || after.upload < before.upload || after.download < before.download {
-			return nil
-		}
-		uploadDelta := after.upload - before.upload
-		downloadDelta := after.download - before.download
-		if uploadDelta > ^uint64(0)-upload || downloadDelta > ^uint64(0)-download {
-			return nil
-		}
-		upload += uploadDelta
-		download += downloadDelta
-		matched++
-	}
-	for id, after := range current.connections {
-		if !after.isProxy {
-			continue
-		}
-		before, ok := previous.connections[id]
-		if !ok || !before.isProxy {
-			return nil
-		}
-	}
-	if matched == 0 || matched != previousProxy {
+func validInterval(previous, current *proxyTrafficSnapshot) bool {
+	return previous != nil && current != nil && !previous.at.IsZero() && current.at.After(previous.at) && current.at.Sub(previous.at) <= maxProxyRateGap
+}
+func proxyRateDelta(previous, current *proxyTrafficSnapshot) *Rate {
+	if !validInterval(previous, current) {
 		return nil
 	}
-	seconds := elapsed.Seconds()
-	return &Rate{
-		Up:   float64(upload) / seconds,
-		Down: float64(download) / seconds,
-		At:   current.at.Unix(),
+	var upload, download uint64
+	incomplete := false
+	for id, c := range previous.connections {
+		if next, ok := current.connections[id]; c.unknown || c.isProxy && (!ok || !next.isProxy) {
+			incomplete = true
+		}
 	}
+	for id, c := range current.connections {
+		if c.unknown {
+			incomplete = true
+		}
+		if !c.isProxy {
+			continue
+		}
+		up, down, ok := proxyDelta(previous, current, id, c)
+		if !ok {
+			incomplete = true
+			continue
+		}
+		if up > ^uint64(0)-upload || down > ^uint64(0)-download {
+			return nil
+		}
+		upload += up
+		download += down
+	}
+	if incomplete && upload == 0 && download == 0 {
+		return nil
+	}
+	seconds := current.at.Sub(previous.at).Seconds()
+	return &Rate{Up: float64(upload) / seconds, Down: float64(download) / seconds, At: current.at.Unix()}
 }

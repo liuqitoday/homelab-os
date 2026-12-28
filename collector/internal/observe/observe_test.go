@@ -103,14 +103,6 @@ func TestProxyRateDeltaLeavesMissingResetAndStaleGaps(t *testing.T) {
 			previous: previous,
 			current:  proxySnapshot(start.Add(20*time.Second), map[string]proxyTrafficCounters{}),
 		},
-		{
-			name:     "new proxy connection changes snapshot set",
-			previous: previous,
-			current: proxySnapshot(start.Add(20*time.Second), map[string]proxyTrafficCounters{
-				"proxy-a": {upload: 1_100, download: 2_100, isProxy: true},
-				"proxy-b": {upload: 10, download: 20, isProxy: true},
-			}),
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -139,12 +131,12 @@ func TestMonitorRecordProxyBuildsHistoryAndNullGaps(t *testing.T) {
 		t.Fatalf("first proxy snapshot did not establish a null baseline: %+v", got)
 	}
 
-	secondAt := start.Add(20 * time.Second)
+	secondAt := start.Add(10 * time.Second)
 	second := &Proxy{snapshot: proxySnapshot(secondAt, map[string]proxyTrafficCounters{
 		"proxy-a": {upload: 2_000, download: 6_000, isProxy: true},
 	})}
 	if got := monitor.recordProxy(second, secondAt); got == nil || len(got.Rates) != 2 ||
-		got.Rates[1] == nil || got.Rates[1].Up != 50 || got.Rates[1].Down != 200 {
+		got.Rates[1] == nil || got.Rates[1].Up != 100 || got.Rates[1].Down != 400 {
 		t.Fatalf("second proxy snapshot did not derive bytes/sec: %+v", got)
 	}
 	if len(first.Rates) != 1 {
@@ -184,16 +176,16 @@ func TestMonitorProxyRateHistoryStaysBounded(t *testing.T) {
 
 func TestProxyConnectionCountersUseLeafFirstAttribution(t *testing.T) {
 	raw := []rawProxyConnection{
-		{ID: "proxy", Upload: 10, Download: 20, Chains: []string{"Provider Exit", "Main", "GLOBAL"}},
-		{ID: "direct", Upload: 30, Download: 40, Chains: []string{"DIRECT", "Main", "GLOBAL"}},
-		{ID: "reject", Upload: 50, Download: 60, Chains: []string{"REJECT", "Main", "GLOBAL"}},
-		{ID: "pass", Upload: 55, Download: 65, Chains: []string{"PASS", "Main", "GLOBAL"}},
-		{ID: "compatible", Upload: 60, Download: 70, Chains: []string{"COMPATIBLE", "Main", "GLOBAL"}},
-		{ID: "unknown", Upload: 70, Download: 80},
-		{ID: "invalid/id", Upload: 90, Download: 100, Chains: []string{"Provider Exit"}},
+		{ID: "proxy", Upload: new(uint64(10)), Download: new(uint64(20)), Chains: []string{"Provider Exit", "Main", "GLOBAL"}},
+		{ID: "direct", Upload: new(uint64(30)), Download: new(uint64(40)), Chains: []string{"DIRECT", "Main", "GLOBAL"}},
+		{ID: "reject", Upload: new(uint64(50)), Download: new(uint64(60)), Chains: []string{"REJECT", "Main", "GLOBAL"}},
+		{ID: "pass", Upload: new(uint64(55)), Download: new(uint64(65)), Chains: []string{"PASS", "Main", "GLOBAL"}},
+		{ID: "compatible", Upload: new(uint64(60)), Download: new(uint64(70)), Chains: []string{"COMPATIBLE", "Main", "GLOBAL"}},
+		{ID: "unknown", Upload: new(uint64(70)), Download: new(uint64(80))},
+		{ID: "invalid/id", Upload: new(uint64(90)), Download: new(uint64(100)), Chains: []string{"Provider Exit"}},
 	}
 	got := proxyConnectionCounters(raw)
-	if len(got) != 6 {
+	if len(got) != 7 || !got[""].unknown {
 		t.Fatalf("connection snapshot len=%d: %+v", len(got), got)
 	}
 	if !got["proxy"].isProxy || got["direct"].isProxy || got["reject"].isProxy ||

@@ -4,7 +4,6 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   IconContainer,
   IconHome,
-  IconSpeed,
   IconGlobe,
   IconGrid,
   IconLaptop,
@@ -70,8 +69,7 @@ const RAIL_PRIMARY: Array<{ id: V5Module; label: string; icon: React.ComponentTy
 
 const RAIL_SERVICES: Array<{ id: V5Module; label: string; icon: React.ComponentType<UIIconProps> }> = [
   { id: "proxy", label: tr("代理与分流"), icon: IconGlobe },
-  { id: "speed", label: tr("网络测速"), icon: IconSpeed },
-  { id: "docker", label: tr("容器服务"), icon: IconContainer },
+  { id: "docker", label: tr("服务器"), icon: IconContainer },
   { id: "console", label: tr("控制台"), icon: IconGrid },
 ];
 

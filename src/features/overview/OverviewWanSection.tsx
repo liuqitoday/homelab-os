@@ -217,7 +217,6 @@ export interface OverviewWanSidebarProps {
   onOpenClients: () => void;
   onOpenDocker: () => void;
   onOpenProxy: () => void;
-  onOpenSpeed: () => void;
   onOpenEvents: () => void;
 }
 
@@ -236,7 +235,6 @@ export function OverviewWanSection({
   onOpenClients,
   onOpenDocker,
   onOpenProxy,
-  onOpenSpeed,
   onOpenEvents,
 }: OverviewWanSidebarProps) {
   const upPorts = snap.ports.length && snap.ports.every((p) => p.status !== "unknown")
@@ -378,9 +376,6 @@ export function OverviewWanSection({
               {snap.router.ispDisplay || snap.router.ispName || tr("宽带接入")}
             </span>
           </div>
-          <button type="button" onClick={onOpenSpeed} className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline">
-            {tr("测速")}
-          </button>
         </div>
 
         <div className="flex flex-col text-[length:var(--u5-fs-sm)]">

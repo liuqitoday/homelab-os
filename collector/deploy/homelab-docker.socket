@@ -1,0 +1,15 @@
+[Unit]
+Description=Local read-only HomeLab container snapshots
+
+[Socket]
+ListenStream=/run/homelab-docker.sock
+SocketMode=0660
+SocketGroup=homelab
+Accept=yes
+MaxConnections=1
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=30
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

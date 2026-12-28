@@ -130,6 +130,12 @@ func main() {
 		return
 	}
 	monitor := &observe.Monitor{Config: cfg.Sources, Names: names}
+	if cfg.Sources.OpenClash.URL != "" {
+		monitor.Analytics, e = observe.NewAnalytics(db, cfg.Database, cfg.Sources.OpenClash.CountryDB, cfg.RetentionDays)
+		if e != nil {
+			log.Print("proxy history unavailable")
+		}
+	}
 	server := &http.Server{Addr: cfg.Listen, Handler: routes(db, monitor, cfg.ExternalSpeedTest), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -197,7 +203,15 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 			"ports":     []any{},
 		})
 	})
-	mux.HandleFunc("GET /api/v1/analytics/traffic", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/v1/analytics/traffic", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		q := r.URL.Query()
+		if !q.Has("client") && !q.Has("mac") && !q.Has("proxy") && !q.Has("scope") {
+			if report, err := monitor.Analytics.Report(r.Context(), q.Get("window"), time.Now()); err == nil {
+				writeJSON(w, report)
+				return
+			}
+		}
 		writeJSON(w, map[string]any{
 			"ok":    false,
 			"error": "traffic attribution unavailable",

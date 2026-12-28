@@ -265,7 +265,10 @@ export interface LiveTelemetryPayload {
     historyRx?: number[];
     historyTx?: number[];
   }>;
+  server?: NetworkSnapshot["server"];
   docker: Array<{
+    upBps?: number;
+    downBps?: number;
     id: string;
     name: string;
     image?: string;

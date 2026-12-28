@@ -337,6 +337,7 @@ func TestProxyLoadsProvidersWhenGroupNeedsTheirNodes(t *testing.T) {
 func TestProxyFlowsStayBounded(t *testing.T) {
 	raw := make([]rawProxyConnection, maxProxyFlows+2)
 	for i := range raw {
+		raw[i].Upload, raw[i].Download = new(uint64), new(uint64)
 		raw[i].ID = fmt.Sprintf("flow-%d", i)
 		raw[i].Chains = []string{"DIRECT"}
 	}

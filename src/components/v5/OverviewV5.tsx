@@ -21,7 +21,6 @@ interface OverviewV5Props {
   onOpenClientDetail: (id: string) => void;
   onOpenTopology: () => void;
   onOpenProxy: () => void;
-  onOpenSpeed: () => void;
   onOpenDocker: () => void;
   onOpenEvents: () => void;
 }

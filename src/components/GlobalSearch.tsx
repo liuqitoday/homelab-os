@@ -17,7 +17,6 @@ import {
   IconClock,
   IconContainer,
   IconHome,
-  IconSpeed,
   IconGlobe,
   IconLaptop,
   IconSearch,
@@ -85,7 +84,7 @@ const PAGES: SearchItem[] = [
   page("rules", tr("分流规则"), { module: "proxy", tab: "policy" }, tr("rules 规则 rule provider")),
   page("flows", tr("实时连接"), { module: "proxy", tab: "flows" }, tr("flows 流表 连接 dns")),
   page("speed", tr("网络测速"), { module: "speed" }, tr("speed 测速 内网 外网 代理")),
-  page("docker", tr("容器服务"), { module: "docker" }, tr("docker 容器")),
+  page("docker", tr("服务器"), { module: "docker" }, tr("docker 容器 存储")),
 ];
 
 interface QuickModule {
@@ -102,8 +101,7 @@ const QUICK_MODULES: QuickModule[] = [
   { id: "page:timeline", label: tr("时光机"), icon: IconTimeMachine, target: { kind: "page", module: "timeline" } },
   { id: "page:proxy", label: tr("代理分流"), icon: IconGlobe, target: { kind: "page", module: "proxy", tab: "overview" } },
   { id: "page:proxies", label: tr("策略与节点"), icon: IconSliders, target: { kind: "page", module: "proxy", tab: "policy" } },
-  { id: "page:speed", label: tr("网络测速"), icon: IconSpeed, target: { kind: "page", module: "speed" } },
-  { id: "page:docker", label: tr("容器服务"), icon: IconContainer, target: { kind: "page", module: "docker" } },
+  { id: "page:docker", label: tr("服务器"), icon: IconContainer, target: { kind: "page", module: "docker" } },
 ];
 
 const RETAINED_PAGE_MODULES = new Set<V5Module>([

@@ -3,7 +3,7 @@ import type { DockerContainer } from "../../types/network";
 import { ContainerLogo } from "../../components/ContainerLogo";
 import { CenteredModal, ModalHeader } from "../../components/v5/UniFiPrimitives";
 import { IconExternalLink as ExternalLink } from "../../components/v5/KubaiIcons";
-import { dockerStatusLabel, formatDockerUptime } from "./DockerContainerList";
+import { NetworkRates, dockerStatusLabel, formatDockerUptime } from "./DockerContainerList";
 
 export interface DockerContainerDetailProps {
   active: DockerContainer | null;
@@ -32,11 +32,6 @@ export function DockerContainerDetail({ active, compact, onClose }: DockerContai
             <ModalHeader
               icon={<ContainerLogo name={active.name} image={active.image} size={34} />}
               title={active.name}
-              subtitle={
-                <span className="block whitespace-normal [overflow-wrap:anywhere]">
-                  {active.image || "—"}  {active.ports || active.network || "—"}
-                </span>
-              }
               badge={
                 <span
                   className={`u5-badge ${
@@ -65,7 +60,7 @@ export function DockerContainerDetail({ active, compact, onClose }: DockerContai
             />
 
             <div className={`overflow-y-auto px-5 pb-5 ${compact ? "max-h-[min(620px,76vh)]" : "max-h-[min(620px,72vh)]"}`}>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 text-center sm:grid-cols-4">
                 <div className="u5-tile-soft p-3">
                   <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("CPU 占用")}</div>
                   <div className="u5-mono mt-1 text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">
@@ -106,12 +101,14 @@ export function DockerContainerDetail({ active, compact, onClose }: DockerContai
               </div>
 
               <section className="mt-4 border-t border-[var(--u5-hairline)] pt-4">
-                <div className="mb-2 text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("配置与挂载")}</div>
+                <div className="mb-2 text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("容器详情")}</div>
                 <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-y-2 text-[length:var(--u5-fs-sm)]">
+                  <dt className="text-[var(--u5-ink-3)]">{tr("实时网速")}</dt>
+                  <dd><NetworkRates container={active} /></dd>
                   <dt className="text-[var(--u5-ink-3)]">{tr("镜像版本")}</dt>
-                  <dd className="u5-mono break-all text-[var(--u5-ink)]">{active.image || "—"}</dd>
+                  <dd className="u5-mono whitespace-normal [overflow-wrap:anywhere] text-[var(--u5-ink)]">{active.image || "—"}</dd>
                   <dt className="text-[var(--u5-ink-3)]">{tr("网络模式")}</dt>
-                  <dd className="u5-mono text-[var(--u5-ink)]">{active.network || "—"}</dd>
+                  <dd className="u5-mono break-all text-[var(--u5-ink)]">{active.network || "—"}</dd>
                   <dt className="text-[var(--u5-ink-3)]">{tr("端口映射")}</dt>
                   <dd className="u5-mono break-all text-[var(--u5-ink)]">{active.ports || "—"}</dd>
                   <dt className="text-[var(--u5-ink-3)]">{tr("容器角色")}</dt>

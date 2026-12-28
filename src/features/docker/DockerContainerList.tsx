@@ -1,9 +1,18 @@
 import { tr } from "../../i18n/index.ts";
 import type { DockerContainer, DockerContainerStatus } from "../../types/network";
+import { fmtMbps } from "../../lib/format";
 import { ContainerLogo } from "../../components/ContainerLogo";
 import {
   IconExternalLink as ExternalLink,
 } from "../../components/v5/KubaiIcons";
+
+export function NetworkRates({ container }: { container: DockerContainer }) {
+  const rate = (n?: number) => n == null ? "—" : n > 0 && n < 125 ? `${Math.ceil(n * 8)} bps` : fmtMbps(n * 8 / 1e6);
+  return <span className="u5-mono inline-flex flex-wrap gap-x-2 md:flex-col text-[length:var(--u5-fs-xs)]">
+    <span className="whitespace-nowrap text-[var(--rate-up)]">↑ {rate(container.upBps)}</span>
+    <span className="whitespace-nowrap text-[var(--rate-down)]">↓ {rate(container.downBps)}</span>
+  </span>;
+}
 
 export function formatDockerUptime(raw?: string): string {
   if (!raw) return "—";
@@ -106,11 +115,11 @@ export function DockerContainerList({
                   : `${Math.round(c.memMb)} MB`
                 : "—";
             return (
-              <div key={c.id} className="flex items-center gap-2 pr-2">
+              <div key={c.id} className="flex items-center gap-1 pr-2">
                 <button
                   type="button"
                   onClick={() => onSelect(c.id)}
-                  className="flex min-w-0 flex-1 items-center justify-between gap-3 px-4 py-3 text-left active:bg-[var(--u5-hover)]"
+                  className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-3 text-left active:bg-[var(--u5-hover)]"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <div className="relative shrink-0">
@@ -130,6 +139,7 @@ export function DockerContainerList({
                         )}
                       </div>
                       <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{c.image}</div>
+                      <NetworkRates container={c} />
                     </div>
                   </div>
                   <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-[length:var(--u5-fs-sm)]">
@@ -146,7 +156,7 @@ export function DockerContainerList({
                     rel="noreferrer"
                     title={tr("打开 Web 管理页")}
                     aria-label={tr("打开 {0}", c.name)}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] text-[var(--u5-blue)] active:bg-[var(--u5-hover)]"
+                    className="u5-btn u5-btn-ghost u5-btn-icon shrink-0"
                   >
                     <ExternalLink size={15} />
                   </a>
@@ -160,15 +170,15 @@ export function DockerContainerList({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="u5-table w-full table-fixed">
+    <div className="u5-m-card min-w-0">
+      <table className="u5-table u5-containers w-full table-fixed">
         <colgroup>
-          <col style={{ width: "32%" }} />
+          <col style={{ width: "26%" }} />
           <col style={{ width: "10%" }} />
           <col style={{ width: "8%" }} />
           <col style={{ width: "10%" }} />
-          <col style={{ width: "13%" }} />
-          <col style={{ width: "15%" }} />
+          <col style={{ width: "18%" }} />
+          <col style={{ width: "16%" }} />
           <col style={{ width: "12%" }} />
         </colgroup>
         <thead>
@@ -176,8 +186,8 @@ export function DockerContainerList({
             <th>{tr("名称")}</th>
             <th>{tr("状态")}</th>
             <th className="text-right">CPU</th>
-            <th className="pr-6 text-right">{tr("内存")}</th>
-            <th className="pl-4">{tr("端口映射")}</th>
+            <th className="text-right">{tr("内存")}</th>
+            <th>{tr("实时网速")}</th>
             <th>{tr("运行时间")}</th>
             <th className="text-right">{tr("入口")}</th>
           </tr>
@@ -199,9 +209,9 @@ export function DockerContainerList({
                     <div className="flex min-w-0 items-center gap-3">
                       <ContainerLogo name={c.name} image={c.image} size={30} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate font-medium text-[var(--u5-ink)]">{c.name}</div>
+                        <button type="button" className="block max-w-full truncate text-left font-medium text-[var(--u5-ink)]" title={c.name}>{c.name}</button>
                         <div
-                          className="u5-mono block max-w-[340px] truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]"
+                          className="u5-mono block max-w-full truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]"
                           title={c.image}
                         >
                           {c.image}
@@ -223,14 +233,14 @@ export function DockerContainerList({
                   <td className="u5-mono whitespace-nowrap text-right">
                     {running && typeof c.cpuPct === "number" ? `${c.cpuPct.toFixed(1)}%` : "—"}
                   </td>
-                  <td className="u5-mono whitespace-nowrap pr-6 text-right">
+                  <td className="u5-mono whitespace-nowrap text-right">
                     {running && typeof c.memMb === "number"
                       ? c.memMb >= 1024
                         ? `${(c.memMb / 1024).toFixed(2)} GB`
                         : `${Math.round(c.memMb)} MB`
                       : "—"}
                   </td>
-                  <td className="u5-mono truncate pl-4 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{c.ports || "—"}</td>
+                  <td><NetworkRates container={c} /></td>
                   <td className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]" title={c.uptime}>
                     {formatDockerUptime(c.uptime)}
                   </td>
@@ -243,7 +253,7 @@ export function DockerContainerList({
                           rel="noreferrer"
                           title={tr("打开 Web 管理页")}
                           aria-label={tr("打开 {0}", c.name)}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--u5-r-xs)] text-[var(--u5-blue)] hover:bg-[var(--u5-blue-soft)]"
+                          className="u5-btn u5-btn-ghost u5-btn-icon"
                         >
                           <ExternalLink size={13} />
                         </a>

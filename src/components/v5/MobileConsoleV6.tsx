@@ -8,7 +8,6 @@ import "../../console/console.css";
 import { LiveRefresh, pollVisible } from "../../engine/visiblePolling";
 import { httpGet } from "../../lib/http";
 import {
-  IconSpeed as Speed,
   IconBell as Bell,
   IconChevronRight as ChevronRight,
   IconContainer as Box,
@@ -109,7 +108,7 @@ interface ConsoleListRow {
 /**
  * Mobile Console Hub (Target of right 4+1 Orb).
  * - Shows top alert banner ONLY when unreadAlarms > 0 (never an alarming orange card when healthy).
- * - 2x2 quick-access grid for high-frequency tools + clean grouped single-line settings rows.
+ * - 3-column quick-access grid for high-frequency tools + clean grouped single-line settings rows.
  */
 export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsoleV6Props) {
   const compact = useCompactLayout();
@@ -135,16 +134,9 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     icon: React.ReactNode;
   }> = [
     {
-      dest: "speed",
-      title: tr("即时测速"),
-      metric: "",
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Speed size={18} strokeWidth={1.9} variant="line-duo" />,
-    },
-    {
       dest: "topology",
       title: tr("网络拓扑"),
-      metric: apNodes.length > 0 ? tr("{0} 个 AP", apNodes.length) : "",
+      metric: apNodes.length > 0 ? `${apNodes.length} AP` : "",
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <Topology size={18} strokeWidth={1.9} variant="line-duo" />,
     },
@@ -157,7 +149,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     },
     {
       dest: "docker",
-      title: tr("容器服务"),
+      title: tr("服务器"),
       metric: docker.length > 0 ? `${runningDocker}/${docker.length}` : "",
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <Box size={18} strokeWidth={1.9} variant="line-duo" />,
@@ -217,7 +209,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
         }
       />
 
-      {/* Top Group: Active Alert (only when >0) + High-Frequency 2x2 Grid */}
+      {/* Top Group: Active Alert (only when >0) + High-Frequency 3-column Grid */}
       <div className="flex flex-col gap-3">
         {/* Only surface amber alert card when real unread alarms exist */}
         {resolvedUnreadAlarms > 0 && (
@@ -239,17 +231,17 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
           </button>
         )}
 
-        {/* High-Frequency 2x2 Quick Access Grid */}
-        <section className="grid grid-cols-2 gap-3">
+        {/* High-Frequency 3-column Quick Access Grid */}
+        <section className="grid grid-cols-3 gap-2">
           {quickTiles.map((tile) => (
             <button
               key={tile.dest}
               type="button"
               onClick={() => onNavigate(tile.dest)}
-              className="u5-m-card flex flex-col gap-3 p-4 text-left transition active:bg-[var(--u5-hover)]"
+              className="u5-m-card flex min-w-0 flex-col gap-2 p-2 text-left transition active:bg-[var(--u5-hover)]"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] ${tile.tileCls}`}>
+                <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] ${tile.tileCls}`}>
                   {tile.icon}
                 </div>
                 {tile.metric && (
@@ -271,7 +263,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
           <div className="hc-grid">
             <Health live={status?.data} />
             <div className="hc-stack">
-              <Network live={status?.data} onSpeed={() => onNavigate("speed")} />
+              <Network live={status?.data} />
               <Rules live={status?.data} />
             </div>
           </div>

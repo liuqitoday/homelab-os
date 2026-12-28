@@ -63,7 +63,11 @@ const MODULE_TABS = {
   ],
   console: [{ id: "main", label: tr("控制台") }],
   speed: [{ id: "main", label: tr("即时测速") }],
-  docker: [{ id: "main", label: tr("容器服务") }],
+  docker: [
+    { id: "main", label: tr("服务器概览") },
+    { id: "containers", label: tr("容器") },
+    { id: "storage", label: tr("存储") },
+  ],
 } satisfies Partial<Record<V5Module, TopTabItem[]>>;
 
 function tabsFor(module: V5Module): TopTabItem[] {
@@ -119,7 +123,6 @@ const ActiveModuleView = memo(function ActiveModuleView({
           onOpenClientDetail={onOpenClient}
           onOpenTopology={() => onSelectModule("topology", "flow")}
           onOpenProxy={() => onSelectModule("proxy")}
-          onOpenSpeed={() => onSelectModule("speed")}
           onOpenDocker={() => onSelectModule("docker")}
           onOpenEvents={() => onOpenTimeline()}
         />
@@ -175,7 +178,7 @@ const ActiveModuleView = memo(function ActiveModuleView({
         />
       );
     case "docker":
-      return <DockerV5 />;
+      return <DockerV5 tab={route.tab} onSelectTab={onSelectTab} />;
     default:
       return null;
   }

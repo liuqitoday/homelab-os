@@ -94,6 +94,11 @@ type Client struct {
 }
 
 type Docker struct {
+	CPU     *float64 `json:"cpuPct,omitempty"`
+	Limit   *float64 `json:"memLimitMb,omitempty"`
+	Up      *float64 `json:"upBps,omitempty"`
+	Down    *float64 `json:"downBps,omitempty"`
+	Link    string   `json:"webUrl,omitempty"`
 	ID      string   `json:"id,omitempty"`
 	Name    string   `json:"name"`
 	Image   string   `json:"image"`
@@ -121,18 +126,19 @@ type Mihomo struct {
 }
 
 type TelemetryPayload struct {
-	Mode            string        `json:"mode"`
-	Compact         bool          `json:"compact,omitempty"`
-	Timestamp       int64         `json:"timestamp,omitempty"`
-	WANRates        []*RateSample `json:"wanRates"`
-	System          System        `json:"system"`
-	Ports           []Port        `json:"ports"`
-	APNodes         []APNode      `json:"apNodes"`
-	Clients         []Client      `json:"clients"`
-	Docker          []Docker      `json:"docker"`
-	DockerAvailable bool          `json:"dockerAvailable"`
-	Disks           []any         `json:"disks"`
-	Mihomo          *Mihomo       `json:"mihomo,omitempty"`
+	Mode            string              `json:"mode"`
+	Compact         bool                `json:"compact,omitempty"`
+	Timestamp       int64               `json:"timestamp,omitempty"`
+	WANRates        []*RateSample       `json:"wanRates"`
+	System          System              `json:"system"`
+	Ports           []Port              `json:"ports"`
+	APNodes         []APNode            `json:"apNodes"`
+	Clients         []Client            `json:"clients"`
+	Host            *observe.HostStatus `json:"server,omitempty"`
+	Docker          []Docker            `json:"docker"`
+	DockerAvailable bool                `json:"dockerAvailable"`
+	Disks           []any               `json:"disks"`
+	Mihomo          *Mihomo             `json:"mihomo,omitempty"`
 }
 
 // Telemetry maps the collector state onto the original UI's live payload.
@@ -144,16 +150,16 @@ func Telemetry(state observe.State, cfg observe.Config, opt Options) TelemetryPa
 		timestamp = state.At * 1000
 	}
 	payload := TelemetryPayload{
-		Mode:            "live",
-		Compact:         opt.Compact,
-		Timestamp:       timestamp,
-		WANRates:        wanRateSeries(state, cfg, opt.History),
-		System:          system(state, cfg),
-		Ports:           ports(state, cfg),
-		APNodes:         []APNode{},
-		Clients:         []Client{},
-		Docker:          docker(state.Containers),
-		DockerAvailable: cfg.DockerSocket != "" && state.Containers != nil,
+		Mode:      "live",
+		Compact:   opt.Compact,
+		Timestamp: timestamp,
+		WANRates:  wanRateSeries(state, cfg, opt.History),
+		System:    system(state, cfg),
+		Ports:     ports(state, cfg),
+		APNodes:   []APNode{},
+		Clients:   []Client{},
+		Host:      state.Host, Docker: docker(state.Containers),
+		DockerAvailable: (cfg.DockerSocket != "" || cfg.DockerFeed != "") && state.Containers != nil,
 		Disks:           []any{},
 	}
 
@@ -562,6 +568,11 @@ func docker(containers []observe.Container) []Docker {
 			Name:   container.Name,
 			Image:  container.Image,
 			Status: containerStatus(container.State),
+			Uptime: container.Uptime, Ports: container.Ports, Network: container.Network, CPU: container.CPU, Up: container.Up, Down: container.Down, Link: container.Link,
+		}
+		if container.Limit != nil {
+			v := float64(*container.Limit) / (1024 * 1024)
+			item.Limit = &v
 		}
 		if container.Memory != nil {
 			mem := float64(*container.Memory) / (1024 * 1024)

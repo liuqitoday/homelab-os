@@ -91,15 +91,15 @@ export function RegionDetailsGrid({
             ) : selectedRow.activeConns > 0 ? (
               tr("{0} 条活跃连接", selectedRow.activeConns)
             ) : (
-              tr("空闲")
+              data.countryRates?.[selectedCode] && data.countryRatesAt && Date.now() - data.countryRatesAt <= 15000 ? tr("空闲") : "—"
             )}
           </div>
         </div>
       </div>
 
       {regionDomains.length > 0 ? (
-        <div className="overflow-x-auto rounded-[var(--u5-r-sm)] bg-[var(--u5-surface)] px-3 py-1">
-          <table className="u5-table w-full text-[length:var(--u5-fs-sm)]">
+        <div className="min-w-0 rounded-[var(--u5-r-sm)] bg-[var(--u5-surface)] px-3 py-1">
+          <table className="u5-table u5-region-domains w-full table-fixed text-[length:var(--u5-fs-sm)]">
             <thead>
               <tr>
                 <th>{tr("该区域热门域名")}</th>
@@ -123,12 +123,12 @@ export function RegionDetailsGrid({
                   <td>
                     <span
                       className={`u5-badge ${
-                        d.isProxy
+                        d.proxyBytes && !d.isProxy ? "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]" : d.isProxy
                           ? "bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]"
                           : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
                       }`}
                     >
-                      {d.egress || (d.isProxy ? tr("代理") : tr("直连"))}
+                      {(d.proxyBytes ?? 0) > 0 && !d.isProxy ? tr("混合") : d.egress || (d.isProxy ? tr("代理") : tr("直连"))}
                     </span>
                   </td>
                   <td className="u5-mono whitespace-nowrap text-right">

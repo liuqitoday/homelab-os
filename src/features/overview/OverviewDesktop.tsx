@@ -39,7 +39,6 @@ export interface OverviewDesktopProps {
   onOpenClientDetail: (id: string) => void;
   onOpenTopology: () => void;
   onOpenProxy: () => void;
-  onOpenSpeed: () => void;
   onOpenDocker: () => void;
   onOpenEvents: () => void;
 }
@@ -75,7 +74,6 @@ export function OverviewDesktop({
   onOpenClientDetail,
   onOpenTopology,
   onOpenProxy,
-  onOpenSpeed,
   onOpenDocker,
   onOpenEvents,
 }: OverviewDesktopProps) {
@@ -96,7 +94,6 @@ export function OverviewDesktop({
         onOpenClients={onOpenClients}
         onOpenDocker={onOpenDocker}
         onOpenProxy={onOpenProxy}
-        onOpenSpeed={onOpenSpeed}
         onOpenEvents={onOpenEvents}
       />
 

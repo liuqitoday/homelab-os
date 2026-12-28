@@ -93,8 +93,8 @@ test("phone pages render unified 5-icon Liquid Glass dock across all routes", as
   const hub = render(MobileConsoleV6, { snap, unreadAlarms: 0 });
   assert.match(hub, /u5-glass-btn/);
   assert.match(hub, />控制台</);
-  assert.match(hub, /即时测速.*网络拓扑.*在线终端.*容器服务.*时光机/s);
-  assert.doesNotMatch(hub, /硬件与网口|设备管控|文件浏览|网关设置/);
+  assert.match(hub, /网络拓扑.*在线终端.*服务器.*时光机/s);
+  assert.doesNotMatch(hub, /测速|硬件与网口|设备管控|文件浏览|网关设置/);
   const app = read("src/App.tsx");
   const router = read("src/hooks/useRouter.ts");
   assert.doesNotMatch(app, /mobilePush|onMobileBack/);
