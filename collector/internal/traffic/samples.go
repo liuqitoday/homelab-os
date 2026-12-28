@@ -12,8 +12,23 @@ import (
 
 var Beijing = time.FixedZone("CST", 8*3600)
 
+const (
+	LiveInterval = 5 * time.Minute
+	MinInterval  = LiveInterval - time.Minute
+	maxInterval  = time.Hour + time.Minute
+)
+
+func LastSample(ctx context.Context, db *sql.DB) (time.Time, error) {
+	var stamp sql.NullInt64
+	if err := db.QueryRowContext(ctx, "SELECT max(stamp) FROM samples").Scan(&stamp); err != nil || !stamp.Valid {
+		return time.Time{}, err
+	}
+	return time.Unix(stamp.Int64, 0), nil
+}
+
 const sampleSchema = `
 CREATE TABLE IF NOT EXISTS baseline(id INTEGER PRIMARY KEY CHECK (id=1), stamp INTEGER NOT NULL, body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS missing_counters(row_key TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS samples(stamp INTEGER PRIMARY KEY, start INTEGER NOT NULL, kind TEXT NOT NULL, tx INTEGER, rx INTEGER);
 CREATE TABLE IF NOT EXISTS usage(stamp INTEGER NOT NULL,id TEXT NOT NULL,mac TEXT NOT NULL,ips TEXT NOT NULL,tx INTEGER NOT NULL,rx INTEGER NOT NULL,conns INTEGER NOT NULL,PRIMARY KEY(stamp,id));
 CREATE TABLE IF NOT EXISTS daily(day TEXT NOT NULL,id TEXT NOT NULL,mac TEXT NOT NULL,ips TEXT NOT NULL,tx INTEGER NOT NULL,rx INTEGER NOT NULL,conns INTEGER NOT NULL,PRIMARY KEY(day,id));
@@ -21,7 +36,7 @@ CREATE TABLE IF NOT EXISTS coverage(day TEXT PRIMARY KEY, measured INTEGER NOT N
 CREATE TABLE IF NOT EXISTS coverage_seconds(day TEXT PRIMARY KEY, seconds INTEGER NOT NULL);`
 
 // Keep one raw baseline. No sample or roll-up can survive without the matching
-// baseline commit. Midnight-spanning and missed polls cannot be split safely.
+// baseline commit. Never divide a long observation into synthetic readings.
 func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidrs []*net.IPNet, retention int) error {
 	if retention < 1 || retention > 366 {
 		return ErrRange
@@ -54,26 +69,34 @@ func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 		}
 		// A sample ending exactly at midnight belongs to the previous day,
 		// unless nlbwmon may have switched its monthly source in the meantime.
-		if now.Hour() == 0 && now.Minute() == 0 && now.Second() == 0 && before.Month() == now.Month() && elapsed <= 6*time.Minute {
+		if now.Hour() == 0 && now.Minute() == 0 && now.Second() == 0 && before.Month() == now.Month() && elapsed <= maxInterval {
 			day = before.Format(time.DateOnly)
 		}
-		if elapsed > 6*time.Minute || before.Format(time.DateOnly) != day || elapsed < 4*time.Minute {
-			kind = "gap"
+		kind = "gap"
+		if before.Month() != now.Month() || before.Year() != now.Year() {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM missing_counters"); err != nil {
+				return err
+			}
 		} else {
 			prior, err := parseCSV(bytes.NewReader(prev), 0, cidrs)
 			if err != nil {
 				return err
 			}
-			rows, state := difference(prior, cur)
-			kind = state
-			if state == "day" {
-				kind = "sample"
-				up = new(uint64)
-				down = new(uint64)
-				for _, r := range rows {
-					g.add(r)
-					*up += r.tx
-					*down += r.rx
+			invalid, err := changedDevices(ctx, tx, prior, cur)
+			if err != nil {
+				return err
+			}
+			if elapsed >= MinInterval && elapsed <= maxInterval && before.Format(time.DateOnly) == day {
+				var rows []raw
+				rows, kind = liveDifference(prior, cur, invalid)
+				if len(rows) != 0 {
+					up = new(uint64)
+					down = new(uint64)
+					for _, r := range rows {
+						g.add(r)
+						*up += r.tx
+						*down += r.rx
+					}
 				}
 			}
 		}
@@ -102,7 +125,7 @@ func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 	if _, err = tx.ExecContext(ctx, `INSERT INTO coverage VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET measured=measured+excluded.measured,missed=missed+excluded.missed`, day, measured, 1-measured); err != nil {
 		return err
 	}
-	if measured != 0 {
+	if kind == "sample" {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO coverage_seconds VALUES(?,?) ON CONFLICT(day) DO UPDATE SET seconds=seconds+excluded.seconds`, day, now.Unix()-start); err != nil {
 			return err
 		}
@@ -124,8 +147,8 @@ type Sample struct {
 	RX    *uint64 `json:"rx"`
 }
 type Samples struct {
-	From int64 `json:"from"`
-	To int64 `json:"to"`
+	From    int64    `json:"from"`
+	To      int64    `json:"to"`
 	Points  []Sample `json:"points"`
 	Devices []Device `json:"devices"`
 	TX      *uint64  `json:"tx"`
@@ -133,7 +156,7 @@ type Samples struct {
 }
 
 func ReadSamples(ctx context.Context, db *sql.DB, from, to int64, n Names) (Samples, error) {
-	out := Samples{From:from, To:to, Points: []Sample{}}
+	out := Samples{From: from, To: to, Points: []Sample{}}
 	if from <= 0 || to <= from || to-from > 86400 {
 		return out, ErrRange
 	}
@@ -152,7 +175,7 @@ func ReadSamples(ctx context.Context, db *sql.DB, from, to int64, n Names) (Samp
 		if err = rows.Scan(&p.Stamp, &p.Start, &p.Kind, &p.TX, &p.RX); err != nil {
 			return out, err
 		}
-		if p.Kind == "sample" && p.Start < from {
+		if p.TX != nil && p.Start < from {
 			p.Kind = "partial"
 			p.TX = nil
 			p.RX = nil

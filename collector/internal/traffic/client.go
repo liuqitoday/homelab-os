@@ -15,13 +15,14 @@ var ErrNoClientSamples = errors.New("no persisted client samples in window")
 // byte deltas between consecutive nlbwmon captures; they are not inferred from
 // the client's instantaneous link rate or from WAN totals.
 type ClientThroughputPoint struct {
-	TS        int64   `json:"ts"`
-	Label     string  `json:"label"`
-	DownMbps  float64 `json:"downMbps"`
-	UpMbps    float64 `json:"upMbps"`
-	DownBytes uint64  `json:"downBytes"`
-	UpBytes   uint64  `json:"upBytes"`
-	Conns     uint64  `json:"conns"`
+	DurationSec int64   `json:"durationSec"`
+	TS          int64   `json:"ts"`
+	Label       string  `json:"label"`
+	DownMbps    float64 `json:"downMbps"`
+	UpMbps      float64 `json:"upMbps"`
+	DownBytes   uint64  `json:"downBytes"`
+	UpBytes     uint64  `json:"upBytes"`
+	Conns       uint64  `json:"conns"`
 }
 
 type ClientThroughput struct {
@@ -70,7 +71,6 @@ func ReadClientThroughput(ctx context.Context, db *sql.DB, mac, ip, window strin
 	out := ClientThroughput{
 		OK:               true,
 		Window:           label,
-		StepSec:          300,
 		RetentionDays:    90,
 		ProxyAttribution: false,
 		Points:           []ClientThroughputPoint{},
@@ -98,7 +98,7 @@ func ReadClientThroughput(ctx context.Context, db *sql.DB, mac, ip, window strin
 	rows, err := db.QueryContext(ctx, `
 		SELECT s.stamp, s.start, SUM(u.tx), SUM(u.rx), SUM(u.conns)
 		FROM samples s JOIN usage u USING(stamp)
-		WHERE s.stamp>? AND s.stamp<=? AND s.kind='sample' AND s.start>=?
+		WHERE s.stamp>? AND s.stamp<=? AND s.kind IN ('sample','incomplete') AND s.start>=?
 		AND `+selector+`
 		GROUP BY s.stamp, s.start ORDER BY s.stamp`, from, to, from, identity)
 	if err != nil {
@@ -112,13 +112,20 @@ func ReadClientThroughput(ctx context.Context, db *sql.DB, mac, ip, window strin
 			return out, err
 		}
 		elapsed := stamp - start
-		if elapsed <= 0 || elapsed > 360 {
+		if elapsed <= 0 || elapsed > int64(maxInterval/time.Second) {
 			continue
+		}
+		// A zero step denotes a mixed cadence. Each point has its own duration.
+		if len(out.Points) == 0 {
+			out.StepSec = int(elapsed)
+		} else if out.StepSec != int(elapsed) {
+			out.StepSec = 0
 		}
 		downMbps := roundRate(float64(down) * 8 / 1_000_000 / float64(elapsed))
 		upMbps := roundRate(float64(up) * 8 / 1_000_000 / float64(elapsed))
 		point := ClientThroughputPoint{
-			TS: stamp * 1000, Label: time.Unix(stamp, 0).In(Beijing).Format("15:04"),
+			DurationSec: elapsed,
+			TS:          stamp * 1000, Label: time.Unix(stamp, 0).In(Beijing).Format("15:04"),
 			DownMbps: downMbps, UpMbps: upMbps,
 			DownBytes: down, UpBytes: up, Conns: conns,
 		}

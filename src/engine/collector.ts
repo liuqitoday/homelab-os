@@ -140,7 +140,8 @@ export function hourlyPoints(traffic: Traffic): Point[] {
       hour.tx = (hour.tx ?? 0) + p.tx;
       hour.rx = (hour.rx ?? 0) + p.rx;
       hour.measured = (hour.measured ?? 0) + 1;
-      if (typeof p.start === "number") {
+      if (p.kind !== "sample") hour.kind = "incomplete";
+      if (p.kind === "sample" && typeof p.start === "number") {
         for (let i = 0; i < hours.length; i++) {
           const a = from + i * 3600;
           covered[i] += Math.max(

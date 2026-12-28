@@ -127,7 +127,27 @@ func get(ctx context.Context, client *http.Client, endpoint, key string, dst any
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(dst) == nil
 }
+
+// Only metadata is reusable. Never retain connection counters, rate history
+// or raw API responses in this cache. The monitor serializes access.
+type proxyMetadata struct {
+	version             string
+	versionAt, policyAt time.Time
+	mode, node, group   string
+	selection           []string
+	entries             map[string]ProxyEntry
+}
+
 func (c Config) proxy(ctx context.Context) *Proxy {
+	return new(proxyMetadata).read(ctx, c, time.Now())
+}
+
+func (cache *proxyMetadata) read(ctx context.Context, c Config, now time.Time) (out *Proxy) {
+	defer func() {
+		if out == nil || out.snapshot == nil || ctx.Err() != nil {
+			*cache = proxyMetadata{}
+		}
+	}()
 	p := c.OpenClash
 	base := strings.TrimRight(p.URL, "/")
 	if !privateURL(base) {
@@ -148,17 +168,14 @@ func (c Config) proxy(ctx context.Context) *Proxy {
 			return nil
 		}
 	}
-	var version struct{ Version string }
-	if !get(ctx, reader, base+"/version", key, &version) || version.Version == "" {
-		return nil
+	if cache.version == "" || now.Sub(cache.versionAt) >= 30*time.Minute {
+		var version struct{ Version string }
+		if !get(ctx, reader, base+"/version", key, &version) || version.Version == "" {
+			return nil
+		}
+		*cache = proxyMetadata{version: version.Version, versionAt: now}
 	}
-	out := &Proxy{Version: version.Version}
-	var config struct {
-		Mode string `json:"mode"`
-	}
-	if get(ctx, reader, base+"/configs", key, &config) {
-		out.Mode = proxyToken(config.Mode, 24)
-	}
+	out = &Proxy{Version: cache.version}
 	var active struct {
 		Connections []rawProxyConnection `json:"connections"`
 	}
@@ -170,8 +187,19 @@ func (c Config) proxy(ctx context.Context) *Proxy {
 			at:          time.Now(),
 			connections: proxyConnectionCounters(active.Connections),
 		}
+	} else if !cache.policyAt.IsZero() {
+		return nil
 	}
 
+	if cache.entries != nil && now.Sub(cache.policyAt) < time.Minute {
+		out.Mode, out.Group, out.Node = cache.mode, cache.group, cache.node
+		out.Proxies, out.Selection = cache.entries, cache.selection
+		return out
+	}
+	var config struct{ Mode string }
+	if get(ctx, reader, base+"/configs", key, &config) {
+		out.Mode = proxyToken(config.Mode, 24)
+	}
 	var groups struct {
 		Proxies map[string]rawProxy `json:"proxies"`
 	}
@@ -185,6 +213,12 @@ func (c Config) proxy(ctx context.Context) *Proxy {
 	out.Proxies = entries
 	out.Group = proxyName(p.Group)
 	out.Node, out.Selection = resolveProxySelection(entries, p.Group)
+	if out.Mode == "" {
+		return out
+	}
+	cache.policyAt = now
+	cache.mode, cache.node, cache.group = out.Mode, out.Node, out.Group
+	cache.selection, cache.entries = out.Selection, entries
 	return out
 }
 

@@ -47,10 +47,16 @@ type group struct {
 }
 type groups map[string]*group
 
+func (r raw) deviceID() string {
+	if validMAC(r.mac) {
+		return r.mac
+	}
+	return "ip/" + r.ip
+}
+
 func (g groups) add(r raw) {
-	id := r.mac
-	if !validMAC(id) {
-		id = "ip/" + r.ip
+	id := r.deviceID()
+	if id != r.mac {
 		r.mac = ""
 	}
 	v := g[id]

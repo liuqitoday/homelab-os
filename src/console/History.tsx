@@ -27,7 +27,7 @@ export function History({ revision = 0, mac = "" }: { revision?: number; mac?: s
       ? "history?days=" + period.slice(0, -1) + (end ? "&end=" + end : "")
       : "samples?minutes=" +
         period +
-        (end ? "&end=" + Date.parse(end + "T23:59:59+08:00") / 1000 : "");
+        (end ? "&end=" + (Date.parse(end + "T00:00:00+08:00") / 1000 + 86400) : "");
   const result = useCollector<Traffic>(
     "traffic/" + path,
     end || !live ? 0 : 300000,
@@ -41,7 +41,7 @@ export function History({ revision = 0, mac = "" }: { revision?: number; mac?: s
       ? tr("每日流量")
       : period === "1440"
         ? tr("每小时流量")
-        : tr("设备流量 / 5 分钟");
+        : tr("近 1 小时流量");
   return (
     <>
       <div className="hc-window">

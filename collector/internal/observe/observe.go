@@ -2,9 +2,6 @@ package observe
 
 import (
 	"context"
-	"database/sql"
-	"log"
-	"net"
 	"os"
 	"os/exec"
 	"sort"
@@ -42,15 +39,17 @@ type State struct {
 	Containers     []Container  `json:"containers"`
 }
 type Monitor struct {
-	Config   Config
-	Names    traffic.Names
-	mu       sync.Mutex
-	state    State
-	previous [4]*counters
-	last     [6]time.Time
+	Config      Config
+	Names       traffic.Names
+	mu          sync.Mutex
+	state       State
+	previous    [4]*counters
+	last        [6]time.Time
+	archiveWake chan struct{}
 
 	leased, wifi   map[string]Client
 	proxyPrevious  *proxyTrafficSnapshot
+	proxyCache     proxyMetadata
 	proxyRates     []*Rate
 	dockerPrevious map[string]DockerSample
 	Analytics      *Analytics
@@ -61,26 +60,8 @@ const (
 	maxProxyRateGap        = 60 * time.Second
 )
 
-func (m *Monitor) Run(ctx context.Context, db *sql.DB, cidrs []*net.IPNet, retention int) {
-	if m.Config.Gateway.Address == "" {
-		return
-	}
-	ticker := time.NewTicker(5 * time.Minute)
-	defer ticker.Stop()
-	for {
-		data, err := m.Config.Gateway.read(ctx, archive)
-		if err == nil {
-			err = traffic.Capture(ctx, db, time.Now(), data, cidrs, retention)
-		}
-		if err != nil && ctx.Err() == nil {
-			log.Print("traffic sample unavailable")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+func NewMonitor(c Config, names traffic.Names) *Monitor {
+	return &Monitor{Config: c, Names: names, archiveWake: make(chan struct{}, 1)}
 }
 func ping(ctx context.Context, ip string) *float64 {
 	if ip == "" {
@@ -143,14 +124,32 @@ func (m *Monitor) merge() {
 	})
 }
 func (m *Monitor) Read(ctx context.Context) State {
-	return m.read(ctx, false)
+	// Only live telemetry can request an early archive. The worker never
+	// blocks a page load, even while the previous CSV is being processed.
+	if ctx.Err() == nil {
+		select {
+		case m.archiveWake <- struct{}{}:
+		default:
+		}
+	}
+	return m.read(ctx, liveProbes, false)
+}
+
+func (m *Monitor) Overview(ctx context.Context) State {
+	return m.read(ctx, gatewayProbe, false)
 }
 
 func (m *Monitor) Radios(ctx context.Context, refresh bool) *AccessPoint {
-	return m.read(ctx, refresh).AccessPoint
+	return m.read(ctx, radioProbe, refresh).AccessPoint
 }
 
-func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
+const (
+	liveProbes   = -1
+	gatewayProbe = 1
+	radioProbe   = 2
+)
+
+func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := &m.state
@@ -167,7 +166,10 @@ func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
 	defer cancel()
 	var wg sync.WaitGroup
 	run := func(slot int, seconds int, fn func()) {
-		if refreshAP && slot == 2 {
+		if only != liveProbes && only != slot {
+			return
+		}
+		if refreshAP && slot == radioProbe {
 			seconds = 2 // Coalesce simultaneous manual refreshes.
 		}
 		if now.Sub(m.last[slot]) < time.Duration(seconds)*time.Second {
@@ -208,7 +210,7 @@ func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
 		s.At = now.Unix()
 
 	})
-	run(1, 30, func() {
+	run(gatewayProbe, 30, func() {
 		old := s.Gateway
 		s.Gateway = nil
 		m.leased = nil
@@ -238,7 +240,7 @@ func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
 			}
 		}
 	})
-	run(2, 30, func() {
+	run(radioProbe, 30, func() {
 		old := s.AccessPoint
 		s.AccessPoint = nil
 		m.wifi = nil
@@ -284,8 +286,10 @@ func (m *Monitor) read(ctx context.Context, refreshAP bool) State {
 	})
 	var prev, cur *proxyTrafficSnapshot
 	run(4, 10, func() {
-		proxy := c.proxy(ctx)
+		proxy := m.proxyCache.read(ctx, c, now)
 		if ctx.Err() != nil {
+			s.Proxy = m.recordProxy(nil, time.Now())
+			m.proxyCache = proxyMetadata{}
 			return
 		}
 		prev = m.proxyPrevious

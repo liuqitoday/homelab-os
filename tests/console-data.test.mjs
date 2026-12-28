@@ -22,6 +22,19 @@ test("24-hour samples aggregate into covered hours and keep missing intervals vi
   assert.equal(result[10].kind, "hour");
 });
 
+test("partial device counters never claim a full hour of coverage", () => {
+  const from = 3600;
+  const hours = hourlyPoints({ from, to: from + 86400, points: [
+    { start: from, stamp: from + 3600, kind: "incomplete", tx: 80, rx: 50 },
+    { start: from + 3600, stamp: from + 7200, kind: "sample", tx: 90, rx: 0 },
+  ] });
+  assert.equal(hours[0].kind, "incomplete");
+  assert.equal(hours[0].tx, 80);
+  assert.equal(hours[1].kind, "hour");
+  assert.equal(hours[1].rx, 0);
+  assert.equal(hours[2].tx, null);
+});
+
 test("short live series merge by timestamps without duplicate bars", () => {
   const previous = { at: 120, series: Array.from({ length: 120 }, (_, i) => ({ at: i + 6 })) };
   const next = { at: 125, series: Array.from({ length: 60 }, (_, i) => ({ at: i + 66 })) };

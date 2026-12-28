@@ -129,7 +129,7 @@ func main() {
 		}
 		return
 	}
-	monitor := &observe.Monitor{Config: cfg.Sources, Names: names}
+	monitor := observe.NewMonitor(cfg.Sources, names)
 	if cfg.Sources.OpenClash.URL != "" {
 		monitor.Analytics, e = observe.NewAnalytics(db, cfg.Database, cfg.Sources.OpenClash.CountryDB, cfg.RetentionDays)
 		if e != nil {
@@ -187,7 +187,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		})
 	})
 	mux.HandleFunc("GET /api/v1/observe/overview", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, compat.OverviewPings(monitor.Read(r.Context()), monitor.Config))
+		writeJSON(w, compat.OverviewPings(monitor.Overview(r.Context()), monitor.Config))
 	})
 	mux.HandleFunc("GET /api/v1/radios", func(w http.ResponseWriter, r *http.Request) {
 		ap := monitor.Radios(r.Context(), r.URL.Query().Get("refresh") == "1" && fullUIManualRequest(r))

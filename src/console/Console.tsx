@@ -202,7 +202,7 @@ export function Console() {
         {page === "devices" && (
           <>
             <Usage
-              title={tr("近 1 小时 / 5 分钟")}
+              title={tr("近 1 小时流量")}
               traffic={usage?.data}
               failed={usage?.failed}
             />
