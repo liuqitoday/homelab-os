@@ -16,17 +16,11 @@ import {
   IconArrowUpRight,
   IconClock,
   IconContainer,
-  IconCpu,
   IconHome,
   IconSpeed,
   IconGlobe,
-  IconHardDrive,
   IconLaptop,
-  IconNetwork,
-  IconRadio,
   IconSearch,
-  IconSettings,
-  IconShieldCheck,
   IconSliders,
   IconTimeMachine,
   IconTopology,
@@ -82,26 +76,16 @@ const page = (
 // Pages and settings, named as they appear in the navigation.
 const PAGES: SearchItem[] = [
   page("dashboard", tr("网络概览"), { module: "overview" }, tr("network dashboard 概览 首页")),
-  page("topology", tr("拓扑与户型"), { module: "topology", tab: "flow" }, tr("topology 拓扑 户型图 热力图")),
+  page("topology", tr("网络拓扑"), { module: "topology", tab: "flow" }, tr("topology 拓扑 拓扑图")),
   page("clients", tr("在线终端"), { module: "clients", tab: "list" }, tr("clients 设备 终端")),
-  page("hardware", tr("端口与硬件"), { module: "hardware", tab: "ports" }, tr("hardware 网口 机箱 风扇 wan 事件 重拨")),
-  page("radio", tr("射频遥测"), { module: "hardware", tab: "radio" }, tr("wi-fi wifi 信道 蓝牙 中枢 bluetooth")),
   page("timeline", tr("时光机"), { module: "timeline" }, tr("timeline 时间机器 时间线 连接日志 上线 离线 漫游 事件 审计")),
-  page("dhcp", tr("DHCP 地址池"), { module: "settings", tab: "lan" }, tr("dhcp 固定 ip 台账 租约")),
   page("proxy", tr("代理分流"), { module: "proxy", tab: "overview" }, tr("proxy 代理总览 流量分析 区域")),
   page("proxies", tr("策略与节点"), { module: "proxy", tab: "policy" }, tr("proxies 节点 策略组 延迟 us-core")),
   page("domains", tr("域名排行"), { module: "proxy", tab: "policy" }, tr("domains 域名 asn")),
   page("rules", tr("分流规则"), { module: "proxy", tab: "policy" }, tr("rules 规则 rule provider")),
   page("flows", tr("实时连接"), { module: "proxy", tab: "flows" }, tr("flows 流表 连接 dns")),
-  page("policy", tr("安全与策略"), { module: "policy", tab: "zones" }, tr("policy 防火墙 限速 排期 管控")),
   page("speed", tr("网络测速"), { module: "speed" }, tr("speed 测速 内网 外网 代理")),
   page("docker", tr("容器服务"), { module: "docker" }, tr("docker 容器")),
-  page("disks", tr("磁盘与存储"), { module: "drive", tab: "usage" }, tr("drive 硬盘 磁盘 存储")),
-  page("files", tr("文件浏览"), { module: "drive", tab: "files" }, tr("drive files 文件 共享")),
-  page("mounts", tr("挂载状态"), { module: "drive", tab: "usage" }, tr("drive mount 挂载")),
-  page("settings-plugins", tr("系统设置与服务"), { module: "settings" }, tr("settings 设置 服务 重启 通知 webhook telegram 暴露 端口转发 upnp sqm")),
-  page("settings-remote", tr("远程与 HTTPS"), { module: "settings", tab: "vpn" }, tr("settings 设置 远程 https tailscale")),
-  page("settings-console", tr("外观与关于"), { module: "settings", tab: "system" }, tr("settings 设置 主题 外观 版本")),
 ];
 
 interface QuickModule {
@@ -113,25 +97,52 @@ interface QuickModule {
 
 const QUICK_MODULES: QuickModule[] = [
   { id: "page:dashboard", label: tr("网络概览"), icon: IconHome, target: { kind: "page", module: "overview" } },
-  { id: "page:topology", label: tr("拓扑与户型"), icon: IconTopology, target: { kind: "page", module: "topology", tab: "flow" } },
+  { id: "page:topology", label: tr("网络拓扑"), icon: IconTopology, target: { kind: "page", module: "topology", tab: "flow" } },
   { id: "page:clients", label: tr("在线终端"), icon: IconLaptop, target: { kind: "page", module: "clients", tab: "list" } },
-  { id: "page:hardware", label: tr("端口与硬件"), icon: IconCpu, target: { kind: "page", module: "hardware", tab: "ports" } },
-  { id: "page:radio", label: tr("射频遥测"), icon: IconRadio, target: { kind: "page", module: "hardware", tab: "radio" } },
   { id: "page:timeline", label: tr("时光机"), icon: IconTimeMachine, target: { kind: "page", module: "timeline" } },
   { id: "page:proxy", label: tr("代理分流"), icon: IconGlobe, target: { kind: "page", module: "proxy", tab: "overview" } },
   { id: "page:proxies", label: tr("策略与节点"), icon: IconSliders, target: { kind: "page", module: "proxy", tab: "policy" } },
-  { id: "page:policy", label: tr("安全与策略"), icon: IconShieldCheck, target: { kind: "page", module: "policy", tab: "zones" } },
   { id: "page:speed", label: tr("网络测速"), icon: IconSpeed, target: { kind: "page", module: "speed" } },
   { id: "page:docker", label: tr("容器服务"), icon: IconContainer, target: { kind: "page", module: "docker" } },
-  { id: "page:files", label: tr("共享存储"), icon: IconHardDrive, target: { kind: "page", module: "drive" } },
-  { id: "page:settings-plugins", label: tr("系统设置"), icon: IconSettings, target: { kind: "page", module: "settings" } },
 ];
 
-// Entries saved before settings and storage sections had their own address.
+const RETAINED_PAGE_MODULES = new Set<V5Module>([
+  "overview",
+  "topology",
+  "clients",
+  "timeline",
+  "proxy",
+  "console",
+  "speed",
+  "docker",
+]);
+
+const PAGE_MODULE_FALLBACKS: Partial<Record<V5Module, V5Module>> = {
+  hardware: "topology",
+  policy: "timeline",
+  drive: "docker",
+  settings: "console",
+};
+
+// Entries saved before sections had their own address or before this fork
+// removed write-oriented modules still lead to a retained read-only view.
 function upgradeHistoryEntry(entry: SearchHistoryEntry): SearchHistoryEntry {
-  if (!("store" in entry.target) && entry.id !== "page:dhcp") return entry;
   const current = PAGES.find((p) => p.id === entry.id);
-  return current ? { ...entry, target: current.target } : entry;
+  if (current) return { ...entry, target: current.target };
+  if (entry.target.kind !== "page") return entry;
+  if (RETAINED_PAGE_MODULES.has(entry.target.module)) {
+    if (entry.target.module === "topology" && entry.target.tab === "floorplan") {
+      return { ...entry, target: { ...entry.target, tab: "flow" } };
+    }
+    if (entry.target.module === "clients" && entry.target.tab === "bluetooth") {
+      return { ...entry, target: { ...entry.target, tab: "list" } };
+    }
+    return entry;
+  }
+  const fallback = PAGE_MODULE_FALLBACKS[entry.target.module];
+  return fallback
+    ? { ...entry, target: { kind: "page", module: fallback } }
+    : entry;
 }
 
 export function readSearchHistory(): SearchHistoryEntry[] {
@@ -172,13 +183,10 @@ export function clearSearchHistory(): void {
 
 function buildSearchIndex(
   clients: NetworkSnapshot["clients"],
-  ports: NetworkSnapshot["ports"],
   proxyGroups: NetworkSnapshot["proxyGroups"],
   docker: NetworkSnapshot["docker"],
-  storage: NetworkSnapshot["storage"],
 ): SearchItem[] {
   const items: SearchItem[] = [...PAGES];
-  const toHardware: SearchTarget = { kind: "page", module: "hardware", tab: "ports" };
   for (const c of clients) {
     const name = c.alias || c.name;
     items.push({
@@ -190,16 +198,6 @@ function buildSearchIndex(
       kind: c.kind,
       text: [c.alias, c.name, c.hostname, c.model, c.ip, c.mac].filter(Boolean).join(" ").toLowerCase(),
       target: { kind: "device", clientId: c.id },
-    });
-  }
-  for (const p of ports) {
-    items.push({
-      id: "port:" + p.id,
-      label: p.id.toUpperCase(),
-      sub: [p.role, p.connectedTo].filter(Boolean).join(" "),
-      group: tr("网口"),
-      text: [p.id, p.label, p.role, p.connectedTo].join(" ").toLowerCase(),
-      target: toHardware,
     });
   }
   const toProxies: SearchTarget = { kind: "page", module: "proxy", tab: "policy" };
@@ -222,22 +220,12 @@ function buildSearchIndex(
       target: { kind: "page", module: "docker" },
     });
   }
-  for (const d of storage) {
-    items.push({
-      id: "disk:" + d.id,
-      label: d.name,
-      sub: d.mountPoint,
-      group: tr("磁盘"),
-      text: [d.name, d.model, d.mountPoint].join(" ").toLowerCase(),
-      target: { kind: "page", module: "drive", tab: "usage" },
-    });
-  }
   return items;
 }
 
 /** Everything searchable, built only from data already in memory. */
 export function searchIndex(snap: NetworkSnapshot): SearchItem[] {
-  return buildSearchIndex(snap.clients, snap.ports, snap.proxyGroups, snap.docker, snap.storage);
+  return buildSearchIndex(snap.clients, snap.proxyGroups, snap.docker);
 }
 
 export function searchItems(items: SearchItem[], query: string, limit = 40): SearchItem[] {
@@ -260,16 +248,12 @@ function groupIcon(group: string): React.ComponentType<UIIconProps> {
   switch (group) {
     case tr("设备"):
       return IconLaptop;
-    case tr("网口"):
-      return IconNetwork;
     case tr("策略组"):
       return IconSliders;
     case tr("节点"):
       return IconGlobe;
     case tr("容器"):
       return IconContainer;
-    case tr("磁盘"):
-      return IconHardDrive;
     default:
       return IconHome;
   }
@@ -469,10 +453,10 @@ function SearchLayer({
   const hasQuery = deferred.trim().length > 0;
 
   // The index is built once per opening. Live rates never change what is found.
-  const { clients, ports, proxyGroups, docker, storage } = activeSnap;
+  const { clients, proxyGroups, docker } = activeSnap;
   const index = useMemo(
-    () => buildSearchIndex(clients, ports, proxyGroups, docker, storage),
-    [clients, ports, proxyGroups, docker, storage],
+    () => buildSearchIndex(clients, proxyGroups, docker),
+    [clients, proxyGroups, docker],
   );
   const results = useMemo(() => (hasQuery ? searchItems(index, deferred, 32) : []), [index, deferred, hasQuery]);
   const current = Math.min(active, Math.max(0, results.length - 1));
@@ -575,7 +559,7 @@ function SearchLayer({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={tr("搜索设备、IP、节点、网口或模块...")}
+            placeholder={tr("搜索设备、IP、节点或模块...")}
             aria-label={tr("搜索")}
             role="combobox"
             aria-expanded="true"

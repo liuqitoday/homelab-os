@@ -12,7 +12,6 @@ import {
 import type { NetworkSnapshot, SnapshotFreshness } from "../../types/network";
 import type { PingProbeItem } from "../../engine/policy6Api";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
-import { N150Chassis } from "../../components/N150Chassis";
 import { CapsuleSeg, DualAreaChart, VendorLatencyGrid, fmtGb, fmtMbps, fmtUptimeZh } from "../../components/v5/UniFiPrimitives";
 
 export interface OverviewChartSeries {
@@ -20,6 +19,18 @@ export interface OverviewChartSeries {
   up: number[];
   labels: string[];
   span: string;
+}
+
+export function hasTailscaleTelemetry(snap: NetworkSnapshot): boolean {
+  const ts = snap.tailscale;
+  return (
+    ts.online ||
+    Boolean(ts.subnet) ||
+    (Boolean(ts.version) && ts.version !== "--") ||
+    typeof ts.peersOnline === "number" ||
+    typeof ts.rxMbps === "number" ||
+    typeof ts.txMbps === "number"
+  );
 }
 
 export interface LiveAppItem {
@@ -144,7 +155,7 @@ export function OverviewThroughputPanel({
 }: {
   snap: NetworkSnapshot;
   chartSeries: OverviewChartSeries;
-  total24hGb: number;
+  total24hGb: number | undefined;
 }) {
   let maxUp = -1;
   for (const v of chartSeries.up) {
@@ -163,7 +174,7 @@ export function OverviewThroughputPanel({
           <span className="text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">{tr("互联网实时吞吐")}</span>
           <FreshnessBadge freshness={snap.freshness} />
           <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-            {tr("24 小时总计")}{" "}<strong className="font-medium text-[var(--u5-ink)]">{fmtGb(total24hGb)}</strong>
+            {tr("24h 设备流量")}{" "}<strong className="font-medium text-[var(--u5-ink)]">{fmtGb(total24hGb)}</strong>
           </span>
           <span className="u5-mono inline-flex items-center gap-3 text-[length:var(--u5-fs-sm)] font-medium">
             <span className="text-[var(--rate-up)]">↑ {fmtMbps(snap.router.wan1UpMbps)}</span>
@@ -196,22 +207,17 @@ export interface OverviewWanSidebarProps {
   sidebarTab: "wan1" | "tailscale";
   onSidebarTabChange: (tab: "wan1" | "tailscale") => void;
   pings: PingProbeItem[] | null;
-  upPorts: number;
   onlineCount: number;
-  runningDocker: number;
-  total24hGb: number;
-  proxySharePct: number;
+  dockerAvailable: boolean;
+  runningDocker: number | undefined;
+  total24hGb: number | undefined;
+  proxySharePct: number | undefined;
   usLatency: number | undefined;
   liveApps: LiveAppItem[];
-  nvmeDrive: NetworkSnapshot["storage"][number] | undefined;
-  sataDrive: NetworkSnapshot["storage"][number] | undefined;
-  onOpenHardware: () => void;
-  onOpenRadio: () => void;
   onOpenClients: () => void;
   onOpenDocker: () => void;
   onOpenProxy: () => void;
   onOpenSpeed: () => void;
-  onOpenDrive: () => void;
   onOpenEvents: () => void;
 }
 
@@ -220,24 +226,24 @@ export function OverviewWanSection({
   sidebarTab,
   onSidebarTabChange,
   pings,
-  upPorts,
   onlineCount,
+  dockerAvailable,
   runningDocker,
   total24hGb,
   proxySharePct,
   usLatency,
   liveApps,
-  nvmeDrive,
-  sataDrive,
-  onOpenHardware,
-  onOpenRadio,
   onOpenClients,
   onOpenDocker,
   onOpenProxy,
   onOpenSpeed,
-  onOpenDrive,
   onOpenEvents,
 }: OverviewWanSidebarProps) {
+  const upPorts = snap.ports.length && snap.ports.every((p) => p.status !== "unknown")
+    ? snap.ports.filter((p) => p.status.startsWith("up")).length
+    : undefined;
+  const showTailscale = hasTailscaleTelemetry(snap);
+  const showDocker = dockerAvailable && runningDocker !== undefined;
   const routingItems =
     liveApps.length > 0
       ? liveApps.slice(0, 6)
@@ -251,46 +257,43 @@ export function OverviewWanSection({
   return (
     <aside className="u5-sticky-rail u5-pane-scroll flex min-h-0 flex-col justify-start gap-4 border-r border-[var(--u5-hairline)] bg-[var(--u5-canvas)] px-5 py-4">
       <section className="flex flex-col gap-2.5">
-        <button
-          type="button"
-          onClick={onOpenHardware}
-          className="group flex flex-col items-center gap-1 pt-0.5 text-center"
-          title={tr("查看硬件与物理网口")}
-        >
-          <div className="flex h-[122px] w-full items-center justify-center">
-            <N150Chassis size={212} leads ports={snap.ports} />
-          </div>
-          <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+        <div className="flex items-center justify-between gap-3 px-0.5 pt-0.5 text-[length:var(--u5-fs-sm)]">
+          <span className="truncate font-medium text-[var(--u5-ink)]">
+            {snap.router.gatewayIp || tr("主路由")}
+          </span>
+          <span className="u5-mono shrink-0 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
             {tr("运行 {0}", fmtUptimeZh(snap.router.uptimeSec))}
           </span>
-        </button>
+        </div>
 
         <div className="u5-mono grid grid-cols-4 gap-1 rounded-[var(--u5-r-sm)] bg-[var(--u5-subtle)] px-2 py-1.5 text-center text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">
-          <button type="button" onClick={onOpenHardware} className="hover:text-[var(--u5-blue)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{upPorts}/{snap.ports.length}</span>{" "}{tr("口")}
-          </button>
-          <button type="button" onClick={onOpenRadio} className="hover:text-[var(--u5-blue)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{snap.apNodes.length}</span> AP
-          </button>
+          <span>
+            <span className="font-semibold text-[var(--u5-ink)]">{upPorts == null ? "—" : [upPorts, snap.ports.length].join("/")}</span>{" "}{tr("口")}
+          </span>
+          <span>
+            <span className="font-semibold text-[var(--u5-ink)]">{snap.apNodes.length || "—"}</span> AP
+          </span>
           <button type="button" onClick={onOpenClients} className="hover:text-[var(--u5-blue)]">
             <span className="font-semibold text-[var(--u5-ink)]">{onlineCount}</span>{" "}{tr("终端")}
           </button>
           <button type="button" onClick={onOpenDocker} className="hover:text-[var(--u5-blue)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{runningDocker}</span>{" "}{tr("容器##个数")}
+            <span className="font-semibold text-[var(--u5-ink)]">{dockerAvailable ? runningDocker : "—"}</span>{" "}{tr("容器##个数")}
           </button>
         </div>
 
-        <CapsuleSeg
-          className="w-full [&>button]:flex-1"
-          value={sidebarTab}
-          onChange={onSidebarTabChange}
-          options={[
-            { id: "wan1", label: "WAN1" },
-            { id: "tailscale", label: "Tailscale" },
-          ]}
-        />
+        {showTailscale && (
+          <CapsuleSeg
+            className="w-full [&>button]:flex-1"
+            value={sidebarTab}
+            onChange={onSidebarTabChange}
+            options={[
+              { id: "wan1", label: "WAN1" },
+              { id: "tailscale", label: "Tailscale" },
+            ]}
+          />
+        )}
 
-        {sidebarTab === "wan1" ? (
+        {!showTailscale || sidebarTab === "wan1" ? (
           <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">WAN IPv4</span>
@@ -321,7 +324,19 @@ export function OverviewWanSection({
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("代理内核")}</span>
               <button type="button" onClick={onOpenProxy} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-blue)] hover:underline">
-                {tr("{0} {1} 连接", snap.mihomo.mode === "rule" ? tr("智能分流") : snap.mihomo.mode === "global" ? tr("全局代理") : tr("全部直连"), snap.mihomo.activeConnections)}
+                {tr(
+                  "{0} {1} 连接",
+                  snap.mihomo.mode === "rule"
+                    ? tr("智能分流")
+                    : snap.mihomo.mode === "global"
+                      ? tr("全局代理")
+                      : snap.mihomo.mode === "direct"
+                        ? tr("全部直连")
+                        : tr("模式未知"),
+                  typeof snap.mihomo.activeConnections === "number"
+                    ? snap.mihomo.activeConnections
+                    : "—",
+                )}
               </button>
             </div>
           </div>
@@ -372,7 +387,10 @@ export function OverviewWanSection({
           <div className="flex items-center justify-between py-0.5">
             <span className="text-[var(--u5-ink-2)]">{tr("24 小时流量")}</span>
             <span className="u5-mono font-medium text-[var(--u5-ink)]">
-              {fmtGb(total24hGb)} <span className="text-[var(--u5-ink-3)]">{tr("({0}% 代理)", proxySharePct)}</span>
+              {fmtGb(total24hGb)}{" "}
+              <span className="text-[var(--u5-ink-3)]">
+                {proxySharePct !== undefined && tr("({0}% 代理)", proxySharePct)}
+              </span>
             </span>
           </div>
           <div className="flex items-center justify-between py-0.5">
@@ -385,7 +403,7 @@ export function OverviewWanSection({
           <div className="flex items-center justify-between py-0.5">
             <span className="text-[var(--u5-ink-2)]">{tr("峰值带宽")}</span>
             <span className="u5-mono text-[var(--u5-ink-2)]">
-              {snap.router.ispPeakMbps > 0 ? `↓ ${Math.round(snap.router.ispPeakMbps)}M` : "-"}
+              {snap.router.ispPeakMbps && snap.router.ispPeakMbps > 0 ? `↓ ${Math.round(snap.router.ispPeakMbps)}M` : "—"}
             </span>
           </div>
         </div>
@@ -395,7 +413,7 @@ export function OverviewWanSection({
             <span className="text-[var(--u5-ink-2)]">
               {tr("24h 线路健康")}{" "}
               <span className="u5-mono font-semibold text-[var(--u5-ok)]">
-                {snap.wanUptime !== null ? `${snap.wanUptime.toFixed(2)}%` : snap.wanOnline ? "100%" : tr("离线")}
+                {snap.wanUptime !== null ? `${snap.wanUptime.toFixed(2)}%` : "—"}
               </span>
             </span>
             <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
@@ -436,29 +454,30 @@ export function OverviewWanSection({
 
       <section className="flex flex-col gap-1.5 border-t border-[var(--u5-hairline)] pt-3.5">
         <div className="flex items-center justify-between">
-          <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("服务与存储")}</span>
+          <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("服务状态")}</span>
           <span className="text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ok)]">
-            {snap.tailscale.online ? tr("已接管") : tr("待机")}
+            {showTailscale ? (snap.tailscale.online ? tr("已接管") : tr("待机")) : tr("运行中")}
           </span>
         </div>
         <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">Tailscale</span>
-            <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
-              {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("未连接")}
-            </span>
-          </div>
+          {showTailscale && (
+            <div className="flex items-center justify-between gap-3 py-[2px]">
+              <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">Tailscale</span>
+              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">
+                {snap.tailscale.online ? snap.tailscale.subnet || tr("在线") : tr("未连接")}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-3 py-[2px]">
             <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("容器服务")}</span>
-            <button type="button" onClick={onOpenDocker} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ok)] hover:underline">
-              {tr("{0} / {1} 运行中", runningDocker, snap.docker.length)}
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-3 py-[2px]">
-            <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("本地存储")}</span>
-            <button type="button" onClick={onOpenDrive} className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]">
-              {nvmeDrive ? `NVMe ${typeof nvmeDrive.tempC === "number" && nvmeDrive.tempC > 0 ? `${Math.round(nvmeDrive.tempC)}°C` : "—"}` : "-"}
-              {sataDrive ? `  SATA ${sataDrive.state === "standby" ? tr("休眠") : typeof sataDrive.tempC === "number" && sataDrive.tempC > 0 ? `${Math.round(sataDrive.tempC)}°C` : "—"}` : ""}
+            <button
+              type="button"
+              onClick={onOpenDocker}
+              className={`u5-mono whitespace-nowrap font-medium hover:underline ${
+                showDocker ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"
+              }`}
+            >
+              {showDocker ? tr("{0} / {1} 运行中", runningDocker, snap.docker.length) : tr("不可用")}
             </button>
           </div>
         </div>
@@ -468,7 +487,7 @@ export function OverviewWanSection({
         <div className="flex items-center justify-between">
           <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("近期动态与告警")}</span>
           <button type="button" onClick={onOpenEvents} className="text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-blue)] hover:underline">
-            {tr("全部日志")}
+            {tr("时光机")}
           </button>
         </div>
         <div className="flex flex-col gap-1.5 text-[length:var(--u5-fs-sm)]">
@@ -488,7 +507,7 @@ export function OverviewWanSection({
               </div>
             ))
           ) : (
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("暂无未处理告警")}</div>
+            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{"—"}</div>
           )}
         </div>
       </section>

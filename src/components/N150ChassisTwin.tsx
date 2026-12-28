@@ -70,11 +70,12 @@ function RearPorts({ ports, active, select, downstream }: {
       {rearKeys.slice(1).map(id => {
         const port = ports.find(p => p.id === id);
         const up = isUp(port);
-        const link = up ? speed(port?.speedMbps) : port ? tr("未连接") : "—";
+        const unknown = port?.status === "unknown";
+        const link = up ? speed(port?.speedMbps) : unknown ? tr("未知") : port ? tr("未连接") : "—";
         const measured = up && port?.ratesValid && port.rxMbps != null && port.txMbps != null;
         const devices = (up && downstream?.[id]) || [];
         return (
-          <button type="button" key={id} data-load={portLoad(port)} data-speed={port?.speedMbps} data-link={up ? "up" : port ? "down" : "unknown"}
+          <button type="button" key={id} data-load={portLoad(port)} data-speed={port?.speedMbps} data-link={up ? "up" : unknown ? "unknown" : port ? "down" : "unknown"}
             aria-pressed={id === active} onClick={() => select(id)}>
             <strong>{id}</strong>
             <PortSocket />
@@ -84,7 +85,7 @@ function RearPorts({ ports, active, select, downstream }: {
                 <span className="bk-tx"><span aria-hidden="true">↑</span><span className="sr-only">{tr("上传 Mbps")}{" "}</span>{shortRate(port.txMbps!)}</span>
                 <span className="bk-rx"><span aria-hidden="true">↓</span><span className="sr-only">{tr("下载 Mbps")}{" "}</span>{shortRate(port.rxMbps!)}</span>
               </span>
-            ) : <span className="bk-wide bk-missing">{up ? "—" : null}</span>}
+            ) : <span className="bk-wide bk-missing">{up || unknown ? "—" : null}</span>}
             {downstream && (
               <span className="bk-downstream" title={devices.map((c) => c.alias || c.name).join(" / ") || undefined}>
                 {devices[0] && <HardwareGlyph kind={devices[0].kind} size="xs" />}
@@ -114,7 +115,11 @@ export function PortInspector({
   const selected = frames.find((f) => f.at === at);
   const history = (selected ?? frames.at(-1))?.ports.find((port) => port.id === id);
   const duplex = p?.duplex === "Full" ? tr("全双工") : p?.duplex === "Half" ? tr("半双工") : "";
-  const link = isUp(p) ? [speed(p?.speedMbps), duplex].filter(Boolean).join(" / ") : tr("链路断开");
+  const link = isUp(p)
+    ? [speed(p?.speedMbps), duplex].filter(Boolean).join(" / ")
+    : p?.status === "unknown"
+      ? tr("链路未知")
+      : tr("链路断开");
   const hasClients = clients.length > 0 && isUp(p);
   return (
     <div className="bk-inspector bk-port-info">
@@ -123,8 +128,8 @@ export function PortInspector({
         {p && (
           <>
             <span className="bk-wide">{id === "ETH0" ? tr("PPPoE 上联") : p.vlanLabel}</span>
-            <span className="bk-wide" title={isUp(p) ? [p.speedMbps + " Mbps", p.duplex].filter(Boolean).join(" / ") : undefined}>{link}</span>
-            <span className="bk-wide">CRC {p.crcErrors}</span>
+            <span className="bk-wide" title={isUp(p) && p.speedMbps !== undefined ? [p.speedMbps + " Mbps", p.duplex].filter(Boolean).join(" / ") : undefined}>{link}</span>
+            <span className="bk-wide">CRC {p.crcErrors ?? "—"}</span>
           </>
         )}
         <span className="bk-port-actions">
@@ -159,7 +164,7 @@ export function PortInspector({
         <div className="bk-compact bk-port-stats">
           <span>{p.id === "ETH0" ? tr("PPPoE 上联") : p.vlanLabel}</span>
           <span>{link}</span>
-          <span>CRC {p.crcErrors}</span>
+          <span>CRC {p.crcErrors ?? "—"}</span>
           {isUp(p) && <span className="bk-port-rates"><Rates port={p} />{p.ratesValid && <span>Mbps</span>}</span>}
         </div>
       )}

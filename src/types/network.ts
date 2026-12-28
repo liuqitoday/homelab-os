@@ -4,7 +4,7 @@ export type SimScenario =
   | "us5_failover"
   | "dual_wan_failover";
 
-export type MihomoMode = "rule" | "global" | "direct";
+export type MihomoMode = "rule" | "global" | "direct" | "unknown";
 
 export type VendorId =
   | "apple"
@@ -95,7 +95,7 @@ export interface ClientDevice {
   model: string;
   mac: string;
   ip: string;
-  fixedIp: boolean;
+  fixedIp?: boolean;
   localDns: string;
   zone: "internal" | "iot" | "vpn";
   band?: AccessBand;
@@ -116,12 +116,12 @@ export interface ClientDevice {
   totalTxGb?: number;
   historyRx: number[];
   historyTx?: number[];
-  policy: ProxyPolicy;
+  policy?: ProxyPolicy;
   internetPaused?: boolean;
   scheduleEnabled?: boolean;
   scheduleWindow?: string;
-  topApps: Array<{ appId: string; mb: number }>;
-  blockedAdsToday: number;
+  topApps?: Array<{ appId: string; mb: number }>;
+  blockedAdsToday?: number;
 }
 
 export interface ApRadioNode {
@@ -137,10 +137,10 @@ export interface ApRadioNode {
   backhaulSignalDbm?: number;
   channel5g: string;
   channel24g: string;
-  clients5g: number;
-  clients24g: number;
-  clientsIot: number;
-  clientsWired: number;
+  clients5g?: number;
+  clients24g?: number;
+  clientsIot?: number;
+  clientsWired?: number;
   online: boolean;
 }
 
@@ -207,13 +207,13 @@ export interface EthernetPort {
   connectedTo?: string;
   zone: SecurityZoneId;
   vlanLabel: string;
-  status: "up-2.5g" | "up-1g" | "down" | "standby";
-  speedMbps: number;
-  duplex: "Full" | "Half" | "--";
+  status: "up-2.5g" | "up-1g" | "down" | "standby" | "unknown";
+  speedMbps?: number;
+  duplex?: "Full" | "Half" | "--";
   rxMbps?: number;
   txMbps?: number;
-  crcErrors: number;
-  linkFlaps: number;
+  crcErrors?: number;
+  linkFlaps?: number;
   cableNote?: string;
 }
 
@@ -306,10 +306,10 @@ export interface LiveFlow {
   clientIp: string;
   destination: string;
   port: number;
-  protocol: "TCP/TLS" | "QUIC/UDP" | "DNS/DoH" | "SMB3" | "WG/UDP";
+  protocol?: "TCP/TLS" | "QUIC/UDP" | "DNS/DoH" | "SMB3" | "WG/UDP";
   appId: string;
   ruleMatched: string;
-  action: "proxy" | "allow" | "block";
+  action: "proxy" | "allow" | "block" | "unknown";
   egress: string;
   rateMbps: number;
   totalMb: number;
@@ -376,13 +376,23 @@ export interface RawSyncRun {
   target: string;
 }
 
+export type DockerContainerStatus =
+  | "running"
+  | "restarting"
+  | "paused"
+  | "created"
+  | "exited"
+  | "dead"
+  | "stopped"
+  | "unknown";
+
 export interface DockerContainer {
   id: string;
   name: string;
   image: string;
   stack: string;
   role: string;
-  status: "running" | "stopped" | "restarting";
+  status: DockerContainerStatus;
   cpuPct?: number;
   memMb?: number;
   memLimitMb?: number;
@@ -416,6 +426,7 @@ export interface IspHealthSlot {
 }
 
 export interface RateSample { at: number; up: number; down: number }
+export type RateSeries = Array<RateSample | null>;
 
 /** Applications with live connections, grouped by the gateway from its 2 s connection poll. */
 export interface ActiveAppsSummary {
@@ -430,10 +441,10 @@ export interface NetworkSnapshot {
   flowsFreshness?: "live" | "stale";
   activeApps?: ActiveAppsSummary;
   sampledAt: number;
-  wanRates: RateSample[];
+  wanRates: RateSeries;
   traffic24h?: { total: number; proxy: number };
   wanUptime: number | null;
-  wanOnline: boolean;
+  wanOnline?: boolean;
   tick: number;
   scenario: SimScenario;
   router: {
@@ -474,13 +485,13 @@ export interface NetworkSnapshot {
     ispDisplay?: string;
     ispAsn?: string;
     ispCarrierId?: "telecom" | "unicom" | "mobile" | "other";
-    ispPeakMbps: number;
+    ispPeakMbps?: number;
     publicState: string;
   };
   apNodes: ApRadioNode[];
   mihomo: {
-    rates: RateSample[];
-    proxyRates: RateSample[];
+    rates: RateSeries;
+    proxyRates: RateSeries;
     proxyRatePending?: boolean;
     path: string[];
     memorySource?: string;
@@ -550,6 +561,7 @@ export interface NetworkSnapshot {
   };
   storage: StorageDrive[];
   docker: DockerContainer[];
+  dockerAvailable?: boolean;
   plugins: SystemPlugin[];
   historyDb: {
     retentionDays: 7 | 30 | 90 | 365;

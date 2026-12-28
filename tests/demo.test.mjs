@@ -22,10 +22,11 @@ test("every request the page can make is answered or refused on purpose", () => 
   const refused = new Set([
     "auth/login", "bluetooth/alias", "control/upnp/revoke", "control/wol", "dhcp/static", "files/batch-rename", "files/delete", "files/mkdir", "files/move",
     "files/raw", "files/upload", "floorplan/surveys", "floorplan/surveys/capture", "floorplan/surveys/mark-moved", "nikki/action", "nikki/dns-rewrites",
-    "notify/test", "service", "system/backup", "system/config-restore", "system/reboot", "system/sqm", "system/wan-reconnect", "tokens/revoke",
+    "notify/test", "service", "speedtest/upload", "system/backup", "system/config-restore", "system/reboot", "system/sqm", "system/wan-reconnect", "tokens/revoke",
   ]);
+  const dynamic = ["lan-speed", "proxy-speedtest"];
   const streams = ["speedtest/stream", "proxy-speedtest/stream", "tools/docker/logs/stream"];
-  const known = new Set([...Object.keys(routes.GET), ...Object.keys(routes.POST), ...refused, ...streams, "docker"]);
+  const known = new Set([...Object.keys(routes.GET), ...Object.keys(routes.POST), ...refused, ...dynamic, ...streams, "docker"]);
   assert.ok(used.size > 80);
   assert.deepEqual([...used].filter((path) => !known.has(path)).sort(), []);
 });

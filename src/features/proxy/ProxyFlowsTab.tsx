@@ -55,6 +55,7 @@ export function TargetLabel({ text, compact = false }: { text: string; compact?:
 }
 
 function egressBadgeClass(action: LiveFlow["action"]): string {
+  if (action === "unknown") return "u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]";
   if (action === "proxy") return "u5-badge whitespace-nowrap rounded-[var(--u5-r-xs)] px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-medium bg-[var(--u5-blue-soft)] text-[var(--u5-blue)]";
   if (action === "block") return "u5-badge whitespace-nowrap rounded-[var(--u5-r-xs)] px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-medium bg-[var(--u5-bad-soft)] text-[var(--u5-bad)]";
   return "u5-badge whitespace-nowrap rounded-[var(--u5-r-xs)] px-2 py-0.5 text-[length:var(--u5-fs-xs)] font-medium bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]";
@@ -64,18 +65,20 @@ function FlowDetailModal({
   selectedFlow,
   selectedFlowClosed,
   flowsStale,
+  readOnly,
   onClose,
   onTerminateFlow,
 }: {
   selectedFlow: LiveFlow | null;
   selectedFlowClosed: boolean;
   flowsStale: boolean;
+  readOnly: boolean;
   onClose: () => void;
-  onTerminateFlow: (id: string) => Promise<void>;
+  onTerminateFlow?: (id: string) => Promise<void>;
 }) {
   const modalClient = selectedFlow ? resolveFlowClientDisplay(selectedFlow.clientName, selectedFlow.clientIp) : null;
   const modalSubtitle = selectedFlow && modalClient
-    ? `${modalClient.title}${modalClient.subtitle ? ` (${modalClient.subtitle})` : ""}  ${selectedFlow.protocol}`
+    ? `${modalClient.title}${modalClient.subtitle ? ` (${modalClient.subtitle})` : ""}  ${selectedFlow.protocol ?? tr("未知协议")}`
     : "";
 
   return (
@@ -129,7 +132,7 @@ function FlowDetailModal({
                 </div>
               </div>
             </div>
-            {canCloseFlow(selectedFlow) && (
+            {!readOnly && onTerminateFlow && canCloseFlow(selectedFlow) && (
               <div className="flex justify-end pt-1">
                 <button
                   type="button"
@@ -159,7 +162,8 @@ interface ProxyFlowsTabProps {
   flowQuery: string;
   onFlowQueryChange: (q: string) => void;
   onSubTabChange: (tab: ProxySubTab) => void;
-  onTerminateFlow: (id: string) => Promise<void>;
+  onTerminateFlow?: (id: string) => Promise<void>;
+  readOnly?: boolean;
 }
 
 export function ProxyFlowsTab({
@@ -169,6 +173,7 @@ export function ProxyFlowsTab({
   onFlowQueryChange,
   onSubTabChange,
   onTerminateFlow,
+  readOnly = true,
 }: ProxyFlowsTabProps) {
   const [flowFilter, setFlowFilter] = useState<"all" | "proxy" | "allow" | "block">("all");
   const [selectedFlowId, setSelectedFlowId] = useState<string | null>(null);
@@ -203,6 +208,7 @@ export function ProxyFlowsTab({
 
   const selectedFlowClosed = Boolean(selectedFlowId && !liveSelectedFlow);
   const flowsStale = snap.freshness === "stale" || snap.flowsFreshness === "stale";
+  const canTerminate = !readOnly && Boolean(onTerminateFlow);
 
   const flowCounts = useMemo(() => {
     let proxy = 0;
@@ -221,7 +227,7 @@ export function ProxyFlowsTab({
     return snap.flows.filter((f) => {
       if (flowFilter !== "all" && f.action !== flowFilter) return false;
       if (q) {
-        const hay = `${f.clientName} ${f.clientIp} ${f.destination} ${f.ruleMatched} ${f.egress} ${f.protocol}`.toLowerCase();
+        const hay = `${f.clientName} ${f.clientIp} ${f.destination} ${f.ruleMatched} ${f.egress} ${f.protocol ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -340,7 +346,7 @@ export function ProxyFlowsTab({
           role="status"
           className="flex items-center gap-2 rounded-[var(--u5-r-ctrl)] bg-[var(--u5-warn-soft)] px-3.5 py-2 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-warn)]"
         >
-          <span>{tr("连接流快照已过期，已暂停断开操作以防误关新连接")}</span>
+          <span>{canTerminate ? tr("连接流快照已过期，已暂停断开操作以防误关新连接") : tr("连接流快照已过期")}</span>
         </div>
       )}
 
@@ -374,7 +380,7 @@ export function ProxyFlowsTab({
                       >
                         {mobileClientLabel}
                       </span>
-                      <span className="shrink-0">{f.protocol}</span>
+                      <span className="shrink-0">{f.protocol ?? tr("未知协议")}</span>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -395,13 +401,13 @@ export function ProxyFlowsTab({
         <div className="overflow-x-auto">
           <table className="u5-table w-full table-fixed">
             <colgroup>
-              <col style={{ width: "18%" }} />
-              <col style={{ width: "27%" }} />
-              <col style={{ width: "8%" }} />
-              <col style={{ width: "21%" }} />
-              <col style={{ width: "12%" }} />
-              <col style={{ width: "8%" }} />
-              <col style={{ width: "6%" }} />
+              <col style={{ width: canTerminate ? "18%" : "20%" }} />
+              <col style={{ width: canTerminate ? "27%" : "31%" }} />
+              <col style={{ width: canTerminate ? "8%" : "9%" }} />
+              <col style={{ width: canTerminate ? "21%" : "21%" }} />
+              <col style={{ width: canTerminate ? "12%" : "13%" }} />
+              <col style={{ width: canTerminate ? "8%" : "6%" }} />
+              {canTerminate && <col style={{ width: "6%" }} />}
             </colgroup>
             <thead>
               <tr>
@@ -411,13 +417,13 @@ export function ProxyFlowsTab({
                 <th>{tr("命中规则")}</th>
                 <th>{tr("出口")}</th>
                 <th className="text-right">{tr("流量")}</th>
-                <th className="text-right">{tr("操作")}</th>
+                {canTerminate && <th className="text-right">{tr("操作")}</th>}
               </tr>
             </thead>
             <tbody>
               {filteredFlows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-[var(--u5-ink-3)]">
+                  <td colSpan={canTerminate ? 7 : 6} className="py-10 text-center text-[var(--u5-ink-3)]">
                     {tr("暂无匹配的活跃连接")}
                   </td>
                 </tr>
@@ -461,7 +467,9 @@ export function ProxyFlowsTab({
                           <TargetLabel text={flowTarget(f.destination, f.port)} />
                         </div>
                       </td>
-                      <td className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{f.protocol}</td>
+                      <td className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
+                        {f.protocol ?? tr("未知协议")}
+                      </td>
                       <td className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{f.ruleMatched || "MATCH"}</td>
                       <td>
                         <span className={egressBadgeClass(f.action)}>{f.egress}</span>
@@ -472,22 +480,24 @@ export function ProxyFlowsTab({
                           <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-blue)]">{fmtCompactRate(f.rateMbps)}</div>
                         )}
                       </td>
-                      <td className="text-right">
-                        {canCloseFlow(f) && (
-                          <button
-                            type="button"
-                            disabled={flowsStale}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (flowsStale) return;
-                              void onTerminateFlow(f.id);
-                            }}
-                            className="whitespace-nowrap rounded-[var(--u5-r-xs)] px-2 py-1 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] transition-colors group-hover:text-[var(--u5-bad)] hover:bg-[var(--u5-bad-soft)] hover:text-[var(--u5-bad)] focus-visible:bg-[var(--u5-bad-soft)] focus-visible:text-[var(--u5-bad)] disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            {tr("断开")}
-                          </button>
-                        )}
-                      </td>
+                      {canTerminate && onTerminateFlow && (
+                        <td className="text-right">
+                          {canCloseFlow(f) && (
+                            <button
+                              type="button"
+                              disabled={flowsStale}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (flowsStale) return;
+                                void onTerminateFlow(f.id);
+                              }}
+                              className="whitespace-nowrap rounded-[var(--u5-r-xs)] px-2 py-1 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] transition-colors group-hover:text-[var(--u5-bad)] hover:bg-[var(--u5-bad-soft)] hover:text-[var(--u5-bad)] focus-visible:bg-[var(--u5-bad-soft)] focus-visible:text-[var(--u5-bad)] disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              {tr("断开")}
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -501,6 +511,7 @@ export function ProxyFlowsTab({
         selectedFlow={selectedFlow}
         selectedFlowClosed={selectedFlowClosed}
         flowsStale={flowsStale}
+        readOnly={readOnly}
         onClose={closeFlowModal}
         onTerminateFlow={onTerminateFlow}
       />

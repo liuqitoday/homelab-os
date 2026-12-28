@@ -32,14 +32,12 @@ test("device detail and policy tab share the same real editor and refuse an olde
   assert.equal((html.match(/data-blocked=/g) || []).length, 168);
   assert.doesNotMatch(render({ data: { devices: [] } }), /role="slider"/);
   assert.match(render({ data: { ...source.data, operatorMac: client.mac } }), /<fieldset disabled/);
-  for (const [path, tag] of [
-    ["components/v5/ClientsV5.tsx", "DetailPolicy"],
-    ["features/policy/DevicePolicyTab.tsx", "DevicePolicyEditor"],
-  ]) {
+  for (const [path, tag] of [["features/policy/DevicePolicyTab.tsx", "DevicePolicyEditor"]]) {
     const src = readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
     assert.ok(src.includes("<" + tag), `${path} should render <${tag}`);
     assert.doesNotMatch(src, /SafeOps 实时生效/);
   }
+  assert.doesNotMatch(readFileSync(new URL("../src/components/v5/ClientsV5.tsx", import.meta.url), "utf8"), /DetailPolicy/);
 });
 test("separate applied, legacy, stale, override and unverified quota states", () => {
   const d = {
@@ -87,7 +85,7 @@ test("an edit requires separate preview, confirmation and revision-aware removal
   await deleteDeviceControlPolicy(d.mac, 42);
   assert.match(requests[2].url, /revision=42/);
 });
-test("device detail opens the full editor for the same MAC, never a replacement", () => {
+test("read-only device detail never mounts the policy editor", () => {
   const source = { data: { armed: true, policyVersion: 1, devices: [] } };
   assert.match(
     renderToStaticMarkup(createElement(editor.DevicePolicyEditor, { client, source, onOpenPolicy: () => {} })),
@@ -95,11 +93,9 @@ test("device detail opens the full editor for the same MAC, never a replacement"
   );
   assert.doesNotMatch(render(source), /完整管控/);
   const read = (path) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8");
-  assert.match(read("App.tsx"), /onOpenPolicy=\{onOpenDevicePolicy\}|onOpenDevicePolicy=\{openDevicePolicy\}/);
-  assert.match(read("App.tsx"), /initialMac=\{route\.policyMac\}/);
-  assert.match(read("hooks/useRouter.ts"), /policyMac:\s*mac\.toUpperCase\(\)/);
-  assert.match(read("components/v5/PolicyV5.tsx"), /if \(!selectedMac\) setSelectedMac\(deviceEntries\[0\]\.mac\)/);
-  assert.match(read("features/policy/DevicePolicyTab.tsx"), /不在列表|已离线或未在列表|未找到该设备/);
+  assert.doesNotMatch(read("App.tsx"), /onOpenPolicy|onOpenDevicePolicy|PolicyV5|DevicePolicyEditor/);
+  assert.match(read("hooks/useRouter.ts"), /const policyMac = \(params\.get\("mac"\) \|\| ""\)\.toUpperCase\(\)/);
+  assert.match(read("hooks/useRouter.ts"), /route\.module === "policy"[\s\S]*module: "timeline"/);
 });
 test("managed filter counts active device policies and zone summaries use confirmed rules", async () => {
   const d = { ...editor.newDevicePolicy(client), policyVersion: 1 };

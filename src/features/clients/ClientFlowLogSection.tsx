@@ -79,13 +79,13 @@ export function ClientFlowLogSection({
                       {f.destination}:{f.port}
                     </div>
                     <div className="mt-0.5 flex flex-nowrap items-center gap-2 overflow-hidden text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                      <span className="shrink-0">{f.protocol}</span>
+                      <span className="shrink-0">{f.protocol ?? tr("未知协议")}</span>
                       <span
                         className={`shrink-0 whitespace-nowrap ${
-                          f.action === "proxy" ? "text-[var(--u5-blue)]" : "text-[var(--u5-ok)]"
+                          f.action === "proxy" ? "text-[var(--u5-blue)]" : f.action === "allow" ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-2)]"
                         }`}
                       >
-                        {f.egress || (f.action === "proxy" ? tr("代理") : tr("直连"))}
+                        {f.egress || "—"}
                       </span>
                       {f.ruleMatched && <span className="min-w-0 truncate">{f.ruleMatched}</span>}
                     </div>

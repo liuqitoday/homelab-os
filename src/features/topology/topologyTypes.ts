@@ -45,7 +45,7 @@ export interface TopoNode {
   carrierId?: string;
   rxMbps?: number;
   txMbps?: number;
-  online: boolean;
+  online?: boolean;
   clientId?: string;
   collapsibleKey?: string;
   collapsedCount?: number;

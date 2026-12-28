@@ -17,11 +17,12 @@ interface ProxyV5Props {
   subTab: ProxySubTab;
   initialFlowQuery?: string;
   onSubTabChange: (tab: ProxySubTab) => void;
-  onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onSelectProxy: (group: string, node: string) => Promise<void>;
-  onTestDelay: (nodeName?: string) => Promise<void>;
-  onUpdateRules: () => Promise<void>;
-  onTerminateFlow: (id: string) => Promise<void>;
+  onChangeMode?: (mode: MihomoMode) => Promise<void>;
+  onSelectProxy?: (group: string, node: string) => Promise<void>;
+  onTestDelay?: (nodeName?: string) => Promise<void>;
+  onUpdateRules?: () => Promise<void>;
+  onTerminateFlow?: (id: string) => Promise<void>;
+  readOnly?: boolean;
 }
 
 const BASE_SNAP = createLiveBaseSnapshot();
@@ -50,6 +51,7 @@ export function ProxyV5({
   onTestDelay,
   onUpdateRules,
   onTerminateFlow,
+  readOnly = true,
 }: ProxyV5Props) {
   const storeSlice = useTelemetrySlice(selectProxySlice, shallowEqual);
   const snap = useMemo<NetworkSnapshot>(
@@ -72,7 +74,7 @@ export function ProxyV5({
   );
 
   const runDelayTest = async (groupName?: string) => {
-    if (busyAction !== null) return;
+    if (readOnly || !onTestDelay || busyAction !== null) return;
     setBusyAction(groupName ? `delay:${groupName}` : "delay");
     try {
       await onTestDelay(groupName);
@@ -82,7 +84,7 @@ export function ProxyV5({
   };
 
   const runUpdateRules = async () => {
-    if (busyAction !== null) return;
+    if (readOnly || !onUpdateRules || busyAction !== null) return;
     setBusyAction("rules");
     try {
       await onUpdateRules();
@@ -106,6 +108,7 @@ export function ProxyV5({
           onFlowQueryChange={setFlowQuery}
           onSubTabChange={onSubTabChange}
           onTerminateFlow={onTerminateFlow}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -125,6 +128,7 @@ export function ProxyV5({
           onRunDelayTest={runDelayTest}
           onRunUpdateRules={runUpdateRules}
           onInspectFlows={inspectInFlows}
+          readOnly={readOnly}
         />
       </div>
     );
@@ -141,6 +145,7 @@ export function ProxyV5({
         onChangeMode={onChangeMode}
         onRunDelayTest={() => runDelayTest()}
         onInspectFlows={inspectInFlows}
+        readOnly={readOnly}
       />
     </div>
   );

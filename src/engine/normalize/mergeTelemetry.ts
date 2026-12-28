@@ -1,6 +1,6 @@
 import { tr, trServer } from "../../i18n/index.ts";
 import { formatClock } from "../../lib/format.ts";
-import { mainPath, mergeRates, observedHours, subscriptionOrder } from "../monitor.ts";
+import { mainPath, mergeRates, observedHours, selectionPath, subscriptionOrder } from "../monitor.ts";
 import { setPrivateDomains } from "../appCategory.ts";
 import { setProxyView } from "../siteHints.ts";
 import type {
@@ -34,6 +34,43 @@ import { buildDynamicApNodes, normalizeClients, normalizePorts } from "./clients
 const BYTES_PER_MIB = 1024 * 1024;
 const flowListSampledAt = new WeakMap<LiveFlow[], number>();
 const flowBytesByList = new WeakMap<LiveFlow[], Map<string, number>>();
+const DOCKER_STATUSES = new Set<DockerContainer["status"]>([
+  "running",
+  "restarting",
+  "paused",
+  "created",
+  "exited",
+  "dead",
+  "stopped",
+  "unknown",
+]);
+
+function normalizeDockerStatus(status: unknown): DockerContainer["status"] {
+  if (typeof status !== "string") return "unknown";
+  const normalized = status.trim().toLowerCase() as DockerContainer["status"];
+  return DOCKER_STATUSES.has(normalized) ? normalized : "unknown";
+}
+
+function normalizeFlowProtocol(network: unknown): LiveFlow["protocol"] {
+  if (typeof network !== "string") return undefined;
+  switch (network.trim().toUpperCase()) {
+    case "TCP":
+    case "TCP/TLS":
+      return "TCP/TLS";
+    case "UDP":
+    case "QUIC/UDP":
+      return "QUIC/UDP";
+    case "DNS":
+    case "DNS/DOH":
+      return "DNS/DoH";
+    case "SMB3":
+      return "SMB3";
+    case "WG/UDP":
+      return "WG/UDP";
+    default:
+      return undefined;
+  }
+}
 
 export function mergeLiveTelemetry(
   prev: NetworkSnapshot,
@@ -47,9 +84,12 @@ export function mergeLiveTelemetry(
       : ({} as LiveTelemetryPayload["system"]);
   const sampledAt = finiteNum(live?.timestamp) ?? Date.now();
   const rawPorts = Array.isArray(live?.ports) ? live.ports : [];
-  const wanPort = rawPorts.find(
-    (p) => p && typeof p === "object" && typeof p.id === "string" && p.id.toLowerCase() === "eth0"
-  );
+  const wanPort =
+    rawPorts.find((p) => p && typeof p === "object" && p.role === "WAN1") ??
+    rawPorts.find((p) => p && typeof p === "object" && p.role === "WAN2") ??
+    rawPorts.find(
+      (p) => p && typeof p === "object" && typeof p.id === "string" && p.id.toLowerCase() === "eth0"
+    );
   const downMbps = wanPort && wanPort.ratesValid !== false ? finiteNum(wanPort.rxMbps) : undefined;
   const upMbps = wanPort && wanPort.ratesValid !== false ? finiteNum(wanPort.txMbps) : undefined;
   const latMs = finiteNum(sys.wanLatencyMs);
@@ -62,13 +102,15 @@ export function mergeLiveTelemetry(
       ? (sys.cpuCores as [number, number, number, number])
       : undefined;
 
-  const wanOnline = sys.wanOnline === true;
+  const wanOnline = typeof sys.wanOnline === "boolean" ? sys.wanOnline : undefined;
   const wanIpStr = typeof sys.wanIp === "string" && sys.wanIp ? sys.wanIp : undefined;
   const wanLabel = wanIpStr
     ? `WAN (PPPoE) / ${wanIpStr}`
     : wanOnline
-      ? tr("WAN (PPPoE) (在线)")
-      : tr("WAN 未拨号");
+      ? tr("WAN (在线)")
+      : sys.wanOnline === false
+        ? tr("WAN 未拨号")
+        : "WAN";
 
   const tailscaleRaw =
     live?.tailscale && typeof live.tailscale === "object" && !Array.isArray(live.tailscale)
@@ -110,7 +152,14 @@ export function mergeLiveTelemetry(
     ispDisplay: typeof sys.wanIsp === "string" && sys.wanIsp ? sys.wanIsp : undefined,
     ispAsn: typeof sys.wanAsn === "string" && sys.wanAsn ? sys.wanAsn : undefined,
     ispCarrierId: sys.wanCarrierId || undefined,
-    publicState: wanIpStr ? (tr("PPPoE 已拨号 / 桥接直通")) : (tr("WAN 未拨号")),
+    publicState:
+      wanOnline === true
+        ? wanIpStr
+          ? tr("PPPoE 已拨号 / 桥接直通")
+          : tr("在线")
+        : wanOnline === false
+          ? tr("WAN 未拨号")
+          : "—",
   };
   const nextRouter = reuseObjectIfEqual(base.router, nextRouterRaw, 4);
 
@@ -164,33 +213,44 @@ export function mergeLiveTelemetry(
   // Real Docker containers (missing cpu/mem stats stay undefined, never fabricated 0)
   setPrivateDomains(live?.privateDomains);
   setProxyView(live?.proxyView);
+  const dockerAvailable =
+    typeof live?.dockerAvailable === "boolean"
+      ? live.dockerAvailable
+      : Array.isArray(live?.docker)
+        ? live.docker.length > 0
+          ? true
+          : undefined
+        : base.dockerAvailable;
   const rawDocker = Array.isArray(live?.docker) ? live.docker : [];
   const nextDockerRaw: DockerContainer[] = [];
   for (const d of rawDocker) {
-    if (!d || typeof d !== "object" || typeof d.id !== "string" || !d.id.trim() || typeof d.name !== "string" || !d.name.trim()) {
+    if (!d || typeof d !== "object") continue;
+    const id = typeof d.id === "string" ? d.id.trim() : "";
+    const name = typeof d.name === "string" ? d.name.trim() : "";
+    if (!id || !name) {
       continue;
     }
-    const status = d.status === "running" || d.status === "stopped" ? d.status : "stopped";
-    const network = typeof d.network === "string" && d.network ? d.network : "bridge";
+    const status = normalizeDockerStatus(d.status);
+    const network = typeof d.network === "string" ? d.network : "";
     const volumes = Array.isArray(d.volumes)
       ? d.volumes.filter((v): v is string => typeof v === "string")
       : [];
     nextDockerRaw.push({
-      id: d.id,
-      name: d.name,
+      id,
+      name,
       image: typeof d.image === "string" ? d.image : "",
       stack: typeof d.stack === "string" ? d.stack : "",
-      role: (typeof d.role === "string" && d.role) || inferContainerRole(d.name),
+      role: (typeof d.role === "string" && d.role) || inferContainerRole(name),
       status,
       cpuPct: finiteNum(d.cpuPct),
       memMb: finiteNum(d.memMb),
       memLimitMb: finiteNum(d.memLimitMb),
-      ports: (typeof d.ports === "string" && d.ports) || (network === "host" ? "host" : "--"),
+      ports: typeof d.ports === "string" ? d.ports : "",
       webUrl: typeof d.webUrl === "string" && /^https?:\/\//i.test(d.webUrl) ? d.webUrl : undefined,
       network,
       volumes,
-      uptime: (typeof d.uptime === "string" && d.uptime) || (status === "running" ? "Running" : "Stopped"),
-      logs: [tr("实时连接 /var/run/docker.sock ({0})", status)],
+      uptime: typeof d.uptime === "string" ? d.uptime : "",
+      logs: [],
     });
   }
   const nextDocker = reuseArrayIfEqual(base.docker, nextDockerRaw, (d) => d.id);
@@ -203,9 +263,10 @@ export function mergeLiveTelemetry(
       ? mihomoRaw.proxies
       : undefined;
 
-  const mMode = (
-    mihomoRaw?.mode === "global" || mihomoRaw?.mode === "direct" ? mihomoRaw.mode : "rule"
-  ) as MihomoMode;
+  const mMode: MihomoMode =
+    mihomoRaw?.mode === "global" || mihomoRaw?.mode === "direct" || mihomoRaw?.mode === "rule"
+      ? mihomoRaw.mode
+      : "unknown";
 
   const getRawLastDelay = (name: string, depth = 0): number | undefined => {
     const p = proxiesMap?.[name];
@@ -356,6 +417,7 @@ export function mergeLiveTelemetry(
       }
     }
 
+    const protocol = normalizeFlowProtocol(f.network);
     const nextFlow: LiveFlow = {
       id: f.id,
       source: f.source === "gateway" || f.source === "mihomo" ? f.source : undefined,
@@ -366,11 +428,13 @@ export function mergeLiveTelemetry(
       clientIp: sourceIp,
       destination: host,
       port: portNum !== undefined ? portNum : 0,
-      protocol: typeof f.network === "string" && f.network.toUpperCase() === "UDP" ? "QUIC/UDP" : "TCP/TLS",
+      ...(protocol ? { protocol } : {}),
       appId: "globe",
       ruleMatched: rulePayload ? `${rule}(${rulePayload})` : rule,
-      action: egress === "REJECT" ? "block" : f.isProxy ? "proxy" : "allow",
-      egress,
+      action: /^REJECT(?:-DROP)?$/i.test(egress) ? "block"
+        : /^DIRECT$/i.test(egress) || f.source === "gateway" ? "allow"
+          : f.isProxy && egress ? "proxy" : "unknown",
+      egress: egress || "—",
       rateMbps,
       totalMb,
     };
@@ -435,32 +499,41 @@ export function mergeLiveTelemetry(
             .filter(([, p]) => p && typeof p === "object" && typeof p.now === "string" && p.now)
             .map(([k, p]) => [k, p.now!])
         );
+  const group = cleanStr(mihomoRaw?.group);
+  const selected = cleanStr(mihomoRaw?.node);
+  const path = mMode === "rule" && group && selections.has(group)
+    ? selectionPath(group, selections)
+    : mainPath(mMode, selections);
+  const sample = mihomoRaw?.proxyRates?.at(-1);
+  const proxyMbps = sample && sampledAt - sample.at <= 30000 && sampledAt >= sample.at - 10000
+    ? (sample.up + sample.down) * 8 / 1e6
+    : undefined;
   const nextMihomoRaw = mihomoRaw?.online
     ? {
         online: true,
         version: typeof mihomoRaw.version === "string" ? mihomoRaw.version : "",
-        path: mainPath(mMode, selections),
+        path: path.length || !selected ? path : [selected],
         rates: mergeRates(base.mihomo.rates, mihomoRaw.rates),
         proxyRates: mergeRates(base.mihomo.proxyRates, mihomoRaw.proxyRates),
         proxyRatePending: mihomoRaw.proxyRatePending,
         memorySource: typeof mihomoRaw.memorySource === "string" ? mihomoRaw.memorySource : undefined,
         mode: mMode,
-        tunStack: "Nikki / tproxy",
+        tunStack: "",
         memoryMb: finiteNum(mihomoRaw.memoryMb),
         activeConnections: finiteNum(mihomoRaw.connections),
         proxyTrafficGb: finiteNum(mihomoRaw.proxyTrafficGb),
         directTrafficGb: finiteNum(mihomoRaw.directTrafficGb),
-        proxyRateMbps: finiteNum(mihomoRaw.proxyRateMbps),
+        proxyRateMbps: finiteNum(mihomoRaw.proxyRateMbps) ?? proxyMbps,
         directRateMbps: finiteNum(mihomoRaw.directRateMbps),
       }
     : {
         online: false,
-        version: tr("未启动 (Nikki 已停止)"),
+        version: "",
         path: base.mihomo.path.length === 0 ? base.mihomo.path : [],
         proxyRates: base.mihomo.proxyRates.length === 0 ? base.mihomo.proxyRates : [],
         rates: mergeRates(base.mihomo.rates, mihomoRaw?.rates),
-        mode: "direct" as MihomoMode,
-        tunStack: tr("底座直连"),
+        mode: "unknown" as MihomoMode,
+        tunStack: "",
         memoryMb: undefined,
         activeConnections: finiteNum(mihomoRaw?.connections),
         proxyTrafficGb: undefined,
@@ -577,7 +650,7 @@ export function mergeLiveTelemetry(
   const nextWanRates = reuseArrayIfEqual(
     base.wanRates,
     mergeRates(base.wanRates, live?.wanRates),
-    (r) => r.at,
+    (r) => r?.at ?? "gap",
   );
   const rawTraffic24h =
     live?.traffic24h &&
@@ -607,6 +680,7 @@ export function mergeLiveTelemetry(
     clients: nextClients,
     storage: nextStorage,
     docker: nextDocker,
+    dockerAvailable,
     mihomo: nextMihomo,
     proxyGroups: preserveCompactMihomo
       ? base.proxyGroups

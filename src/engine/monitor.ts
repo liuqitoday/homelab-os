@@ -2,7 +2,7 @@ import { tr } from "../i18n/index.ts";
 import { fmtBytes, isValidNum } from "../lib/format.ts";
 import { groupKey } from "./groupKey.ts";
 import { isExpandedGroup, isHiddenGroup } from "./siteHints.ts";
-import type { NetworkSnapshot, ProxyGroup, RateSample } from "../types/network.ts";
+import type { NetworkSnapshot, ProxyGroup, RateSample, RateSeries } from "../types/network.ts";
 
 export function subscriptionOrder(proxies: Record<string, { all?: string[] }>) {
   if (!proxies || typeof proxies !== "object") return [];
@@ -30,6 +30,7 @@ export function selectionPath(start: string, selections: Map<string, string>) {
 
 export function mainPath(mode: string, selections: Map<string, string>) {
   if (mode === "direct") return ["DIRECT"];
+  if (mode !== "global" && mode !== "rule") return [];
   const root = mode === "global" ? "GLOBAL" : [...selections.keys()].find(k => groupKey(k) === "proxy");
   return root && selections.has(root) ? selectionPath(root, selections) : [];
 }
@@ -79,7 +80,8 @@ const sampleMs = 2000;
 export const rateStroke = 2;
 const pitch = rateStroke + 1;
 
-function sameRatePoint(a: RateSample, b: RateSample): boolean {
+function sameRatePoint(a: RateSample | null, b: RateSample | null): boolean {
+  if (a === null || b === null) return a === b;
   return Object.is(a.at, b.at) && Object.is(a.up, b.up) && Object.is(a.down, b.down);
 }
 
@@ -89,42 +91,47 @@ function isValidRatePoint(p: unknown): p is RateSample {
   return Number.isFinite(r.at) && Number.isFinite(r.up) && Number.isFinite(r.down);
 }
 
+function sameRateSeries(a: RateSeries, b: RateSeries): boolean {
+  return a.length === b.length && a.every((point, index) => sameRatePoint(point, b[index]));
+}
+
+function trimRateSeries(series: RateSeries): RateSeries {
+  return series.length > rateCapacity ? series.slice(-rateCapacity) : series;
+}
+
 // The frequent response contains only a tail. A reset or a non-overlapping
 // tail starts a new series, so a counter reset never joins unrelated runs.
-export function mergeRates(previous: RateSample[], incoming: RateSample[] = []) {
+export function mergeRates(previous: RateSeries, incoming: RateSeries = []): RateSeries {
   if (!Array.isArray(incoming) || incoming.length === 0) {
     return previous.length === 0 ? previous : [];
   }
-  const incomingList: unknown[] = incoming;
-  const valid: RateSample[] = incomingList.every(isValidRatePoint)
-    ? incoming
-    : incomingList.filter(isValidRatePoint);
-  if (valid.length === 0) return previous.length === 0 ? previous : [];
+  const next: RateSeries = (incoming as unknown[]).map((point) =>
+    point === null || isValidRatePoint(point) ? (point as RateSample | null) : null
+  );
+  const firstIndex = next.findIndex((point): point is RateSample => point !== null);
+  if (firstIndex < 0) {
+    const tail = trimRateSeries(next);
+    return sameRateSeries(previous, tail) ? previous : tail;
+  }
 
-  const overlap = previous.findIndex((p) => p.at === valid[0].at);
-  if (overlap <= 0) {
-    const next = valid.slice(-rateCapacity);
-    if (
-      overlap === 0 &&
-      previous.length === next.length &&
-      previous.every((p, i) => sameRatePoint(p, next[i]))
-    ) {
-      return previous;
-    }
-    return next;
+  const first = next[firstIndex] as RateSample;
+  const overlap = previous.findIndex((point) => point !== null && point.at === first.at);
+  if (overlap < 0) {
+    const tail = trimRateSeries(next);
+    return sameRateSeries(previous, tail) ? previous : tail;
   }
-  const start = Math.max(0, overlap + valid.length - rateCapacity);
-  if (
-    start === 0 &&
-    overlap + valid.length === previous.length &&
-    valid.every((p, i) => sameRatePoint(previous[overlap + i], p))
-  ) {
-    return previous;
+
+  // Keep leading gaps aligned with the matching real sample in the previous tail.
+  const alignedStart = overlap - firstIndex;
+  if (alignedStart <= 0) {
+    const tail = trimRateSeries(next);
+    return sameRateSeries(previous, tail) ? previous : tail;
   }
-  return previous.slice(start, overlap).concat(valid);
+  const merged = trimRateSeries(previous.slice(0, alignedStart).concat(next));
+  return sameRateSeries(previous, merged) ? previous : merged;
 }
 
-export function rateWindow(samples: RateSample[], at: number, width: number) {
+export function rateWindow(samples: RateSeries, at: number, width: number) {
   const points: (RateSample & { x: number })[] = [];
   // Work backwards from the right edge in whole CSS pixels. Missing ticks
   // leave empty slots instead of stretching adjacent columns or inventing data.
@@ -132,6 +139,7 @@ export function rateWindow(samples: RateSample[], at: number, width: number) {
   let newer: RateSample | undefined;
   for (let i = samples.length - 1; i >= 0; i--) {
     const p = samples[i];
+    if (p === null) continue;
     if (!Number.isFinite(p.at) || p.at > at + 500 || at - p.at >= rateCapacity * sampleMs ||
       !Number.isFinite(p.up) || !Number.isFinite(p.down) || p.up < 0 || p.down < 0) continue;
     if (newer) {

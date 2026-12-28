@@ -298,8 +298,8 @@ export function normalizeClients(
       model: model || inferred.model,
       mac,
       ip,
-      fixedIp: Boolean(c.fixedIp),
-      localDns: hostname && hostname !== ip ? `${hostname.toLowerCase()}.lan` : "--",
+      fixedIp: typeof c.fixedIp === "boolean" ? c.fixedIp : undefined,
+      localDns: typeof c.localDns === "string" ? c.localDns : "",
       zone: band === "iot" || inferred.zone === "iot" ? "iot" : "internal",
       band,
       ssid: typeof c.ssid === "string" && c.ssid ? c.ssid : undefined,
@@ -319,9 +319,18 @@ export function normalizeClients(
       totalTxGb: apTotals ? finiteNum(c.totalTxGb) : undefined,
       historyRx: nextRateHistory(online, rxMbps, sameSample, previous?.online, previous?.historyRx, c.historyRx),
       historyTx: nextRateHistory(online, txMbps, sameSample, previous?.online, previous?.historyTx, c.historyTx),
-      policy: "rule",
-      topApps: previous?.topApps && previous.topApps.length === 0 ? previous.topApps : [],
-      blockedAdsToday: 0,
+      policy:
+        c.policy === "rule" ||
+        c.policy === "direct" ||
+        c.policy === "hk" ||
+        c.policy === "jp" ||
+        c.policy === "sg" ||
+        c.policy === "tw" ||
+        c.policy === "us-clean"
+          ? c.policy
+          : undefined,
+      topApps: Array.isArray(c.topApps) ? c.topApps : [],
+      blockedAdsToday: finiteNum(c.blockedAdsToday),
     });
   }
 
@@ -352,30 +361,47 @@ export function normalizePorts(
   };
 
   const rawPorts = Array.isArray(live.ports) ? live.ports : [];
-  const wanOnline = live.system?.wanOnline === true;
+  const wanOnline =
+    typeof live.system?.wanOnline === "boolean" ? live.system.wanOnline : undefined;
   const out: EthernetPort[] = [];
 
   for (const lp of rawPorts) {
     if (!lp || typeof lp !== "object" || typeof lp.id !== "string") continue;
     const idTrim = lp.id.trim();
     if (!idTrim) continue;
-    const status = lp.status === "up-2.5g" || lp.status === "up-1g" || lp.status === "down" ? lp.status : "down";
-    const peerName = status !== "down" ? inferPortPeer(idTrim) : undefined;
-    const meta = defaultPortMeta(idTrim, peerName, wanOnline);
-    const duplex = lp.duplex === "Full" || lp.duplex === "Half" ? lp.duplex : "--";
+    const status =
+      lp.status === "up-2.5g" ||
+      lp.status === "up-1g" ||
+      lp.status === "down" ||
+      lp.status === "standby" ||
+      lp.status === "unknown"
+        ? lp.status
+        : "unknown";
+    const peerName = status.startsWith("up") ? inferPortPeer(idTrim) : undefined;
+    const meta = defaultPortMeta(
+      idTrim,
+      peerName,
+      wanOnline,
+      lp.role,
+      lp.label,
+      lp.zone,
+      lp.vlanLabel,
+    );
+    const duplex = lp.duplex === "Full" || lp.duplex === "Half" ? lp.duplex : undefined;
     const speedNum = finiteNum(lp.speedMbps);
     const crcNum = finiteNum(lp.crcErrors);
+    const linkFlaps = finiteNum(lp.linkFlaps);
     out.push({
       id: idTrim.toUpperCase(),
       ...meta,
       status,
-      speedMbps: speedNum !== undefined ? speedNum : 0,
-      duplex,
+      ...(speedNum !== undefined ? { speedMbps: speedNum } : {}),
+      ...(duplex ? { duplex } : {}),
       rxMbps: lp.ratesValid === false ? undefined : finiteNum(lp.rxMbps),
       txMbps: lp.ratesValid === false ? undefined : finiteNum(lp.txMbps),
-      crcErrors: crcNum !== undefined ? crcNum : 0,
+      ...(crcNum !== undefined ? { crcErrors: crcNum } : {}),
       ratesValid: lp.ratesValid,
-      linkFlaps: 0,
+      ...(linkFlaps !== undefined ? { linkFlaps } : {}),
     });
   }
   return out;
@@ -396,12 +422,19 @@ export function buildDynamicApNodes(
     clientsByUplink.set(up, list);
   }
 
-  const countBands = (attached: ClientDevice[]) => ({
-    clients5g: attached.filter((c) => c.band === "5g").length,
-    clients24g: attached.filter((c) => c.band === "2.4g").length,
-    clientsIot: attached.filter((c) => c.band === "iot").length,
-    clientsWired: attached.filter((c) => c.band === "wired").length,
-  });
+  const countBands = (attached: ClientDevice[]): Partial<Pick<ApRadioNode, "clients5g" | "clients24g" | "clientsIot" | "clientsWired">> =>
+    attached.length === 0
+      ? {}
+      : {
+          clients5g: attached.filter((c) => c.band === "5g").length,
+          clients24g: attached.filter((c) => c.band === "2.4g").length,
+          clientsIot: attached.filter((c) => c.band === "iot").length,
+          clientsWired: attached.filter((c) => c.band === "wired").length,
+        };
+  const measuredCount = (value: unknown): number | undefined => {
+    const count = finiteNum(value);
+    return count !== undefined && count >= 0 ? Math.floor(count) : undefined;
+  };
 
   const validApNodes = Array.isArray(live.apNodes)
     ? live.apNodes.filter((raw) => raw && typeof raw === "object" && typeof raw.id === "string" && raw.id.trim().length > 0)
@@ -426,10 +459,10 @@ export function buildDynamicApNodes(
         backhaulSignalDbm: rssi != null && rssi < 0 ? rssi : undefined,
         channel5g: cleanStr(raw.channel5g),
         channel24g: cleanStr(raw.channel24g),
-        clients5g: finiteNum(raw.clients5g) ?? counts.clients5g,
-        clients24g: finiteNum(raw.clients24g) ?? counts.clients24g,
-        clientsIot: finiteNum(raw.clientsIot) ?? counts.clientsIot,
-        clientsWired: finiteNum(raw.clientsWired) ?? counts.clientsWired,
+        clients5g: measuredCount(raw.clients5g) ?? counts.clients5g,
+        clients24g: measuredCount(raw.clients24g) ?? counts.clients24g,
+        clientsIot: measuredCount(raw.clientsIot) ?? counts.clientsIot,
+        clientsWired: measuredCount(raw.clientsWired) ?? counts.clientsWired,
         online: typeof raw.online === "boolean" ? raw.online : attached.length > 0,
       };
     });

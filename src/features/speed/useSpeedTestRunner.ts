@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { httpEventSource, httpRaw, type HttpEventSourceHandle } from "../../lib/http";
+import { isConsoleEntry } from "../../lib/appBase";
 import type { ProxyGroup } from "../../types/network";
 import {
   addSpeedHistory,
@@ -164,10 +165,11 @@ function openProxySpeedStream(target: string, cb: StreamCallbacks) {
     throughputOk?: boolean;
     routed?: boolean;
     resolvedNode?: string;
+    node?: string;
     message?: string;
     error?: string;
     result?: { downMbps: number; upMbps: number; latencyMs: number; jitterMs?: number };
-  }>(`/api/v1/proxy-speedtest/stream?node=${encodeURIComponent(target)}&streams=6&source=cloudflare&t=${Date.now()}`, {
+  }>(isConsoleEntry() ? `/api/v1/proxy-speedtest/stream?t=${Date.now()}` : `/api/v1/proxy-speedtest/stream?node=${encodeURIComponent(target)}&streams=6&source=cloudflare&t=${Date.now()}`, {
     idleTimeoutMs: 25_000,
     onMessage: (msg) => {
       if (cb.streamRef.current !== handle) return;
@@ -212,7 +214,9 @@ function openProxySpeedStream(target: string, cb: StreamCallbacks) {
           return;
         }
         cb.setLive((prev) => ({ ...prev, down: downVal, up: upVal, ping: latVal, jitter: jitVal }));
-        const label = msg.resolvedNode && msg.resolvedNode !== target ? `${target} → ${msg.resolvedNode}` : target;
+        const label =
+          msg.node ||
+          (msg.resolvedNode && msg.resolvedNode !== target ? `${target} → ${msg.resolvedNode}` : target);
         cb.setRunState({ stage: "done", running: false, errorMsg: null, phaseText: tr("已完成 ({0})", label) });
         void cb.reloadHistory();
       } else if (msg.phase === "error") {
@@ -437,6 +441,7 @@ export function useSpeedTestRunner({
     error: false,
   });
   const [selectedProxyNode, setSelectedProxyNode] = useState("");
+  const [externalEnabled, setExternalEnabled] = useState<boolean | null>(null);
 
   const historyRequest = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -445,19 +450,60 @@ export function useSpeedTestRunner({
   useEffect(() => { onRunningChange?.(runState.running); }, [runState.running, onRunningChange]);
   useEffect(() => () => { onRunningChange?.(false); }, [onRunningChange]);
 
-  const proxyNodeTree = useMemo(() => buildProxyNodeTree(proxyGroups), [proxyGroups]);
+  const readOnlyConsole = isConsoleEntry();
+  const currentProxyLabel = tr("当前代理链路");
+  const proxyNodeTree = useMemo(
+    () => (readOnlyConsole ? [] : buildProxyNodeTree(proxyGroups)),
+    [proxyGroups, readOnlyConsole],
+  );
   const proxyNodes = useMemo(() => {
+    if (readOnlyConsole) return [currentProxyLabel];
     const out: string[] = [];
     for (const g of proxyNodeTree) {
       if (g.value && !out.includes(g.value)) out.push(g.value);
       for (const c of g.children) if (!out.includes(c.value)) out.push(c.value);
     }
     return out;
-  }, [proxyNodeTree]);
+  }, [proxyNodeTree, readOnlyConsole, currentProxyLabel]);
 
   useEffect(() => {
-    if (!selectedProxyNode && proxyNodes.length > 0) setSelectedProxyNode(proxyNodes[0]);
-  }, [proxyNodes, selectedProxyNode]);
+    if (readOnlyConsole) {
+      if (selectedProxyNode !== currentProxyLabel) setSelectedProxyNode(currentProxyLabel);
+    } else if (!selectedProxyNode && proxyNodes.length > 0) {
+      setSelectedProxyNode(proxyNodes[0]);
+    }
+  }, [proxyNodes, selectedProxyNode, readOnlyConsole, currentProxyLabel]);
+
+  useEffect(() => {
+    if (!readOnlyConsole) return;
+    const controller = new AbortController();
+    void httpRaw("/api/v1/speed", { cache: "no-store", timeoutMs: 8_000, signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const body = (await res.json()) as { external?: unknown };
+        return typeof body.external === "boolean" ? body.external : null;
+      })
+      .then((enabled) => {
+        if (!controller.signal.aborted) setExternalEnabled(enabled);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setExternalEnabled(null);
+          console.warn("[speed] capability check failed", error instanceof Error ? error.name : "unknown");
+        }
+      });
+    return () => controller.abort();
+  }, [readOnlyConsole]);
+
+  useEffect(() => {
+    if (externalEnabled !== false) return;
+    const message = tr("外网测速未启用");
+    setRunState((prev) => {
+      if (prev.running) return prev;
+      if (mode === "lan") return prev.errorMsg === message ? { ...prev, errorMsg: null } : prev;
+      return prev.errorMsg === message ? prev : { ...prev, errorMsg: message };
+    });
+  }, [externalEnabled, mode]);
 
   const reloadHistory = useCallback(async () => {
     const request = ++historyRequest.current;
@@ -495,6 +541,16 @@ export function useSpeedTestRunner({
 
   const startTest = useCallback(() => {
     const cb: StreamCallbacks = { streamRef, setLive, setRunState, reloadHistory };
+    if (mode !== "lan" && externalEnabled === false) {
+      stopTest(true);
+      setRunState({
+        stage: "idle",
+        running: false,
+        phaseText: "",
+        errorMsg: tr("外网测速未启用"),
+      });
+      return;
+    }
     if (mode === "wan") {
       stopTest(true);
       setLive(EMPTY_LIVE);
@@ -518,7 +574,7 @@ export function useSpeedTestRunner({
       setRunState({ running: true, stage: "ping", errorMsg: null, phaseText: tr("探测内网延迟…") });
       void executeLanSpeedTest(ctrl, abortRef, setLive, setRunState, reloadHistory);
     }
-  }, [mode, selectedProxyNode, proxyNodes, stopTest, reloadHistory]);
+  }, [mode, selectedProxyNode, proxyNodes, stopTest, reloadHistory, externalEnabled]);
 
   return {
     stage: runState.stage,

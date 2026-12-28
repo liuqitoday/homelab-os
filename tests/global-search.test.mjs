@@ -22,8 +22,9 @@ test("global search finds in-memory devices, ports, proxies, containers and page
   assert.equal(first("US1 Reality").group, "节点");
   assert.deepEqual(first("US-Own").target, { kind: "page", module: "proxy", tab: "policy" });
   assert.deepEqual(first("caddy").target, { kind: "page", module: "docker" });
-  assert.deepEqual(first("射频").target, { kind: "page", module: "hardware", tab: "radio" });
-  assert.equal(searchItems(index, "外观")[0].target.module, "settings");
+  assert.deepEqual(searchItems(index, "射频"), []);
+  assert.deepEqual(searchItems(index, "外观"), []);
+  assert.ok(searchIndex(snap).every((item) => item.target.kind !== "page" || !["hardware", "policy", "drive", "settings"].includes(item.target.module)));
   assert.deepEqual(searchItems(index, "zzzz-no-match"), []);
   assert.ok(searchItems(index, "").every(item => item.group === "页面"));
   const source = readFileSync(new URL("../src/components/GlobalSearch.tsx", import.meta.url), "utf8");
@@ -49,5 +50,5 @@ test("search history saved before sections had an address opens the right sectio
   ]);
   const { readSearchHistory } = await vite.ssrLoadModule("/src/components/GlobalSearch.tsx");
   globalThis.window = { localStorage: { getItem: () => saved } };
-  assert.deepEqual(readSearchHistory().map(x => x.target.tab), ["files", "vpn", "system", "lan", undefined]);
+  assert.deepEqual(readSearchHistory().map(x => x.target.module), ["docker", "console", "console", "console", "docker"]);
 });

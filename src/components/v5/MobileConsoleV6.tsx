@@ -1,21 +1,21 @@
 import { tr } from "../../i18n/index.ts";
 import React from "react";
+import { useCollector, type Live } from "../../engine/collector";
+import { isConsoleEntry } from "../../lib/appBase";
+import { useCompactLayout } from "../../hooks/useCompactLayout";
+import { AccessPoint, Health, Network, Rules } from "../../console/Status";
+import "../../console/console.css";
 import { LiveRefresh, pollVisible } from "../../engine/visiblePolling";
 import { httpGet } from "../../lib/http";
 import {
   IconSpeed as Speed,
   IconBell as Bell,
   IconChevronRight as ChevronRight,
-  IconClock as Clock,
   IconContainer as Box,
-  IconCpu as Cpu,
-  IconHardDrive as HardDrive,
+  IconLaptop as Laptop,
   IconTimeMachine as TimeMachine,
-  IconRadio as Radio,
   IconSearch as Search,
-  IconSettings as Settings,
-  IconShieldCheck as ShieldCheck,
-  IconWifi as Wifi,
+  IconTopology as Topology,
 } from "./KubaiIcons";
 import type { NetworkSnapshot } from "../../types/network";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
@@ -26,27 +26,18 @@ function isAbortError(err: unknown): boolean {
 }
 
 const selectConsoleSlice = (s: TelemetryState) => ({
-  ports: s.snap.ports,
   docker: s.snap.docker,
-  tempC: s.snap.router.tempC,
-  ispPeakMbps: s.snap.router.ispPeakMbps,
   clients: s.snap.clients,
-  storage: s.snap.storage,
   apNodes: s.snap.apNodes,
   systemEvents: s.snap.systemEvents,
 });
 
 export type ConsoleDestination =
   | "speed"
-  | "floorplan"
-  | "hardware"
-  | "radio"
-  | "policy-device"
-  | "policy-zones"
+  | "topology"
+  | "clients"
   | "timeline"
-  | "docker"
-  | "drive"
-  | "settings";
+  | "docker";
 
 interface MobileConsoleV6Props {
   snap?: NetworkSnapshot;
@@ -121,29 +112,20 @@ interface ConsoleListRow {
  * - 2x2 quick-access grid for high-frequency tools + clean grouped single-line settings rows.
  */
 export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsoleV6Props) {
+  const compact = useCompactLayout();
+  const live = React.useContext(LiveRefresh);
+  const status = useCollector<Live>(isConsoleEntry() && live ? "telemetry" : "", 10000);
   const storeSlice = useTelemetrySlice(selectConsoleSlice, shallowEqual);
-  const ports = snap ? snap.ports : storeSlice.ports;
   const docker = snap ? snap.docker : storeSlice.docker;
-  const tempC = snap ? snap.router.tempC : storeSlice.tempC;
-  const ispPeakMbps = snap ? snap.router.ispPeakMbps : storeSlice.ispPeakMbps;
   const clients = snap ? snap.clients : storeSlice.clients;
-  const storage = snap ? snap.storage : storeSlice.storage;
   const apNodes = snap ? snap.apNodes : storeSlice.apNodes;
   const systemEvents = snap ? snap.systemEvents : storeSlice.systemEvents;
   const resolvedUnreadAlarms =
     unreadAlarms ??
     systemEvents.filter((e) => e.severity === "warning" || e.severity === "critical").length;
 
-  const upPorts = ports.filter((p) => p.status !== "down").length;
   const runningDocker = docker.filter((d) => d.status === "running").length;
-  const tempStr = typeof tempC === "number" && tempC > 0 ? `${Math.round(tempC)}°C` : "";
-  const wirelessCount = clients.filter((c) => c.online && c.band !== "wired").length;
-  const storageUsedPct = (() => {
-    const dataDrives = storage.filter((d) => !d.mountPoint || d.mountPoint !== "/");
-    const total = dataDrives.reduce((s, d) => s + (d.totalGb || 0), 0);
-    const used = dataDrives.reduce((s, d) => s + (d.usedGb || 0), 0);
-    return total > 0 ? `${Math.round((used / total) * 100)}%` : "";
-  })();
+  const onlineClients = clients.filter((c) => c.online).length;
 
   const quickTiles: Array<{
     dest: ConsoleDestination;
@@ -155,45 +137,30 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
     {
       dest: "speed",
       title: tr("即时测速"),
-      metric: ispPeakMbps > 0 ? tr("带宽 {0} Mbps", Math.round(ispPeakMbps)) : "",
+      metric: "",
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <Speed size={18} strokeWidth={1.9} variant="line-duo" />,
     },
     {
-      dest: "floorplan",
-      title: tr("户型与信号"),
+      dest: "topology",
+      title: tr("网络拓扑"),
       metric: apNodes.length > 0 ? tr("{0} 个 AP", apNodes.length) : "",
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Wifi size={18} strokeWidth={1.9} variant="line-duo" />,
+      icon: <Topology size={18} strokeWidth={1.9} variant="line-duo" />,
     },
     {
-      dest: "hardware",
-      title: tr("硬件与网口"),
-      metric: [tempStr, tr("{0} 口", upPorts)].filter(Boolean).join(" / "),
+      dest: "clients",
+      title: tr("在线终端"),
+      metric: clients.some((c) => typeof c.online === "boolean") ? tr("{0} 台", onlineClients) : "—",
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Cpu size={18} strokeWidth={1.9} variant="line-duo" />,
+      icon: <Laptop size={18} strokeWidth={1.9} variant="line-duo" />,
     },
     {
-      dest: "radio",
-      title: tr("无线与射频"),
-      metric: wirelessCount > 0 ? tr("{0} 终端", wirelessCount) : tr("{0} 个 AP", apNodes.length),
+      dest: "docker",
+      title: tr("容器服务"),
+      metric: docker.length > 0 ? `${runningDocker}/${docker.length}` : "",
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Radio size={18} strokeWidth={1.9} variant="line-duo" />,
-    },
-  ];
-
-  const securityRows: ConsoleListRow[] = [
-    {
-      dest: "policy-device",
-      title: tr("设备限速与排期"),
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Clock size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "policy-zones",
-      title: tr("安全域与防火墙"),
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <ShieldCheck size={17} strokeWidth={1.85} variant="line-duo" />,
+      icon: <Box size={18} strokeWidth={1.9} variant="line-duo" />,
     },
   ];
 
@@ -203,26 +170,6 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
       title: tr("时光机"),
       tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
       icon: <TimeMachine size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "docker",
-      title: tr("容器服务"),
-      value: docker.length > 0 ? `${runningDocker}/${docker.length}` : undefined,
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Box size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "drive",
-      title: tr("共享存储"),
-      value: storageUsedPct || undefined,
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <HardDrive size={17} strokeWidth={1.85} variant="line-duo" />,
-    },
-    {
-      dest: "settings",
-      title: tr("系统设置"),
-      tileCls: "bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]",
-      icon: <Settings size={17} strokeWidth={1.85} variant="line-duo" />,
     },
   ];
 
@@ -254,7 +201,8 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
   );
 
   return (
-    <div className="flex flex-col gap-5 px-4 pt-2 pb-6">
+    <div className="u5-pane-scroll flex min-h-0 flex-1 flex-col gap-5 px-[14px] pt-2 pb-6 md:p-5">
+      {(compact || !isConsoleEntry()) && <>
       <MobileGlassHeader
         title={tr("控制台")}
         right={
@@ -275,7 +223,7 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
         {resolvedUnreadAlarms > 0 && (
           <button
             type="button"
-            onClick={() => onNavigate("settings")}
+            onClick={() => onNavigate("timeline")}
             className="u5-m-card flex w-full items-center justify-between border border-[var(--u5-warn)]/35 bg-[var(--u5-warn-soft)] px-4 py-3 text-left active:opacity-85"
           >
             <div className="flex items-center gap-3">
@@ -314,8 +262,21 @@ export function MobileConsoleV6({ snap, unreadAlarms, onNavigate }: MobileConsol
         </section>
       </div>
 
-      {renderGroup(tr("安全与管控"), securityRows)}
-      {renderGroup(tr("服务与系统"), serviceRows)}
+      {renderGroup(tr("历史"), serviceRows)}
+      </>}
+      {isConsoleEntry() && (
+        <div className="hc hc-panel hc-stack">
+          {status?.failed && <div role="status">{tr("实时数据不可用")}</div>}
+          <AccessPoint live={status?.data} />
+          <div className="hc-grid">
+            <Health live={status?.data} />
+            <div className="hc-stack">
+              <Network live={status?.data} onSpeed={() => onNavigate("speed")} />
+              <Rules live={status?.data} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

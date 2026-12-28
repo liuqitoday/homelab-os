@@ -7,38 +7,15 @@ import {
 } from "../../components/v5/KubaiIcons";
 import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
-import { deviceControlState, type ControlStatus } from "../../components/control/controlModel";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { CapsuleSeg, InlineSparkline, MobileGlassHeader, OutlineSeg, SignalBars, fmtCompactRate, fmtGb } from "../../components/v5/UniFiPrimitives";
-import type { ClientsSubTab } from "../../components/v5/ClientsV5";
 
 interface ClientListViewProps {
   snap: NetworkSnapshot;
   compact: boolean;
   selectedClientId: string | null;
-  control: ControlStatus | null;
-  managedClient: (c: ClientDevice) => boolean;
-  onSubTabChange: (tab: ClientsSubTab) => void;
   onOpenTimeline?: () => void;
   onSelectClient: (id: string) => void;
-}
-
-function BluetoothIcon({ size = 16.5, strokeWidth = 1.9 }: { size?: number; strokeWidth?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="m7 7 10 10-5 5V2l5 5L7 17" />
-    </svg>
-  );
 }
 
 function resolveClientUplink(c: ClientDevice, apNodes: ApRadioNode[]): string | undefined {
@@ -196,10 +173,18 @@ function ClientTableRow({
               ? "text-[var(--u5-ink-2)]"
               : c.policy === "direct"
                 ? "text-[var(--u5-ok)]"
-                : "text-[var(--u5-blue)]"
+                : c.policy
+                  ? "text-[var(--u5-blue)]"
+                  : "text-[var(--u5-ink-3)]"
           }`}
         >
-          {c.policy === "rule" ? tr("智能分流") : c.policy === "direct" ? tr("本地直连") : c.policy.toUpperCase()}
+          {c.policy === "rule"
+            ? tr("智能分流")
+            : c.policy === "direct"
+              ? tr("本地直连")
+              : c.policy
+                ? c.policy.toUpperCase()
+                : "—"}
         </span>
       </td>
       <td className="u5-mono text-[length:var(--u5-fs-sm)]">
@@ -327,15 +312,12 @@ function ClientMobileRow({
   );
 }
 
-type ClientScope = "all" | "online" | "5g" | "2.4g" | "wired" | "managed";
+type ClientScope = "all" | "online" | "5g" | "2.4g" | "wired";
 
 export function ClientListView({
   snap,
   compact,
   selectedClientId,
-  control,
-  managedClient,
-  onSubTabChange,
   onOpenTimeline,
   onSelectClient,
 }: ClientListViewProps) {
@@ -349,9 +331,8 @@ export function ClientListView({
     const g5 = snap.clients.filter((c) => c.online && c.band === "5g").length;
     const g24 = snap.clients.filter((c) => c.online && (c.band === "2.4g" || c.band === "iot")).length;
     const wired = snap.clients.filter((c) => c.online && c.band === "wired").length;
-    const managed = snap.clients.filter(managedClient).length;
-    return { all, online, g5, g24, wired, managed };
-  }, [snap.clients, managedClient]);
+    return { all, online, g5, g24, wired };
+  }, [snap.clients]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -361,7 +342,6 @@ export function ClientListView({
         if (scope === "5g" && c.band !== "5g") return false;
         if (scope === "2.4g" && c.band !== "2.4g" && c.band !== "iot") return false;
         if (scope === "wired" && c.band !== "wired") return false;
-        if (scope === "managed" && !managedClient(c)) return false;
         if (q) {
           const hay = `${c.alias || ""} ${c.name} ${c.hostname} ${c.ip} ${c.mac} ${c.model}`.toLowerCase();
           if (!hay.includes(q)) return false;
@@ -384,10 +364,9 @@ export function ClientListView({
             : -1;
         return traffic(b) - traffic(a);
       });
-  }, [snap.clients, scope, query, sortBy, managedClient]);
+  }, [snap.clients, scope, query, sortBy]);
 
-  const isClientPaused = (c: ClientDevice) =>
-    control && c.mac ? deviceControlState(control, c.mac) === "paused" : Boolean(c.internetPaused);
+  const isClientPaused = (c: ClientDevice) => Boolean(c.internetPaused);
 
   const onlineRows = filtered.filter((c) => c.online);
   const offlineRows = filtered.filter((c) => !c.online);
@@ -397,16 +376,13 @@ export function ClientListView({
       <div className="flex flex-col gap-3 md:hidden">
         <MobileGlassHeader
           title={tr("网络终端")}
-          right={
+          right={onOpenTimeline ? (
             <div className="u5-glass-pill">
-              <button type="button" onClick={() => onSubTabChange("bluetooth")} aria-label={tr("蓝牙终端")} title={tr("蓝牙终端")}>
-                <BluetoothIcon size={16.5} strokeWidth={1.9} />
-              </button>
-              <button type="button" onClick={() => onOpenTimeline?.()} aria-label={tr("时光机")} title={tr("时光机")}>
+              <button type="button" onClick={() => onOpenTimeline()} aria-label={tr("时光机")} title={tr("时光机")}>
                 <TimeMachine size={16.5} strokeWidth={1.9} />
               </button>
             </div>
-          }
+          ) : undefined}
         />
 
         <div className="flex items-center gap-1.5">
@@ -423,7 +399,6 @@ export function ClientListView({
           {(
             [
               { id: "2.4g", label: "2.4G", count: counts.g24 },
-              { id: "managed", label: tr("已管控"), count: counts.managed },
             ] as const
           ).map((chip) => {
             const active = scope === chip.id;
@@ -470,7 +445,6 @@ export function ClientListView({
               { id: "5g", label: `5G ${counts.g5}` },
               { id: "2.4g", label: `2.4G ${counts.g24}` },
               { id: "wired", label: tr("有线 {0}", counts.wired) },
-              { id: "managed", label: tr("已管控 {0}", counts.managed) },
             ]}
           />
 

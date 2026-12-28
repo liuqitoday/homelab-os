@@ -1,16 +1,11 @@
 import { tr } from "../../i18n/index.ts";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { AliasForm } from "./AliasForm";
+import { useEffect, useMemo, useState } from "react";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { AuditWindow } from "../../features/clients/useClientLogs";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
-import { BluetoothPanel } from "../gateway/BluetoothPanel";
-import { DetailPolicy, managedDevices, useDevicePolicies } from "./DevicePolicyEditor";
-import { useControlStatus } from "../control/controlHooks";
 import type { ClientModalTab } from "./ClientDetailLogsPanel";
-import { MobileGlassHeader } from "./UniFiPrimitives";
 import { ClientListView } from "../../features/clients/ClientListView";
 import { ClientDetailView } from "../../features/clients/ClientDetailView";
 import { useClientsHistory } from "../../features/clients/useClientsHistory";
@@ -20,14 +15,11 @@ export type ClientsSubTab = "list" | "bluetooth";
 interface ClientsV5Props {
   snap?: NetworkSnapshot;
   live: boolean;
-  subTab: ClientsSubTab;
-  onSubTabChange: (tab: ClientsSubTab) => void;
+  subTab?: ClientsSubTab;
+  onSubTabChange?: (tab: ClientsSubTab) => void;
   selectedClientId: string | null;
   onSelectClient: (id: string) => void;
   onCloseClient: () => void;
-  onToggleFixedIp: (id: string) => void;
-  onUpdateAlias: (id: string, alias: string) => Promise<boolean>;
-  onOpenPolicy?: (mac: string) => void;
   onOpenTimeline?: (mac?: string) => void;
   onOpenFlows?: (clientQuery?: string) => void;
 }
@@ -49,14 +41,9 @@ const selectClientsSlice = (s: TelemetryState) => ({
 export function ClientsV5({
   snap: snapProp,
   live,
-  subTab,
-  onSubTabChange,
   selectedClientId,
   onSelectClient,
   onCloseClient,
-  onToggleFixedIp,
-  onUpdateAlias,
-  onOpenPolicy,
   onOpenTimeline,
   onOpenFlows,
 }: ClientsV5Props) {
@@ -78,28 +65,12 @@ export function ClientsV5({
     [snapProp, storeSlice],
   );
   const compact = useCompactLayout();
-  const [editingAlias, setEditingAlias] = useState(false);
   const [modalTab, setModalTab] = useState<ClientModalTab>("overview");
   const [tpWindow, setTpWindow] = useState<AuditWindow>("24h");
 
   useEffect(() => {
-    setEditingAlias(false);
     setModalTab("overview");
   }, [selectedClientId]);
-
-  const policies = useDevicePolicies(subTab === "list");
-  const control = useControlStatus();
-  const managedMacs = useMemo(() => {
-    const macs = managedDevices(policies.data?.devices ?? []);
-    for (const d of control?.devices ?? []) macs.add(d.mac.toUpperCase());
-    return macs;
-  }, [policies.data, control]);
-
-  const managedClient = useCallback(
-    (c: ClientDevice) =>
-      c.fixedIp || c.internetPaused || c.scheduleEnabled || managedMacs.has(c.mac?.toUpperCase()),
-    [managedMacs],
-  );
 
   const activeClient: ClientDevice | null = useMemo(
     () => (selectedClientId ? snap.clients.find((c) => c.id === selectedClientId) ?? null : null),
@@ -114,7 +85,7 @@ export function ClientsV5({
   );
 
   useEffect(() => {
-    if (!activeClient || editingAlias) return;
+    if (!activeClient) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         const tag = (e.target as HTMLElement | null)?.tagName;
@@ -126,16 +97,7 @@ export function ClientsV5({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [activeClient, editingAlias, onCloseClient]);
-
-  if (subTab === "bluetooth") {
-    return (
-      <div role="tabpanel" aria-label={tr("蓝牙终端")} className="u5-page">
-        <MobileGlassHeader onBack={() => onSubTabChange("list")} backLabel={tr("返回网络终端")} title={tr("蓝牙终端")} />
-        <BluetoothPanel />
-      </div>
-    );
-  }
+  }, [activeClient, onCloseClient]);
 
   if (activeClient) {
     const activeMac = activeClient.mac ?? "";
@@ -157,22 +119,6 @@ export function ClientsV5({
           client={activeClient}
           snap={snap}
           compact={compact}
-          editingAlias={editingAlias}
-          aliasFormSlot={
-            <AliasForm key={activeClient.id}
-              initial={activeClient.alias || activeClient.name}
-              save={(alias) => onUpdateAlias(activeClient.id, alias)}
-              close={() => setEditingAlias(false)}
-            />
-          }
-          detailPolicySlot={
-            <DetailPolicy
-              key={"policy-" + activeClient.mac}
-              client={activeClient}
-              source={policies}
-              onOpenPolicy={onOpenPolicy}
-            />
-          }
           modalTab={modalTab}
           tpWindow={tpWindow}
           seriesWindow={seriesWindow}
@@ -182,18 +128,11 @@ export function ClientsV5({
           winUpGb={winUpGb}
           recentLogs={recentLogs}
           recentDomains={recentDomains}
-          onStartEditAlias={() => setEditingAlias(true)}
-          onCloseClient={() => {
-            setEditingAlias(false);
-            onCloseClient();
-          }}
-          onToggleFixedIp={onToggleFixedIp}
-          onOpenPolicy={onOpenPolicy}
+          onCloseClient={onCloseClient}
           onOpenTimeline={onOpenTimeline && activeClient.mac ? () => onOpenTimeline(activeClient.mac) : undefined}
           onOpenFlows={
             onOpenFlows
               ? (q) => {
-                  setEditingAlias(false);
                   onOpenFlows(q);
                 }
               : undefined
@@ -211,9 +150,6 @@ export function ClientsV5({
         snap={snap}
         compact={compact}
         selectedClientId={selectedClientId}
-        control={control}
-        managedClient={managedClient}
-        onSubTabChange={onSubTabChange}
         onOpenTimeline={onOpenTimeline}
         onSelectClient={onSelectClient}
       />

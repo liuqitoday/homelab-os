@@ -144,6 +144,14 @@ export function activeAppsOf(snap: NetworkSnapshot): ActiveAppsSummary["apps"] |
   return summary.apps.filter((a) => a.conns > 0).slice(0, ACTIVE_APPS_MAX);
 }
 
+/** Docker availability is known only when the collector explicitly reports it or supplies a non-empty list. */
+export function hasDockerObservation(
+  dockerAvailable: boolean | undefined,
+  containers: readonly unknown[],
+): boolean {
+  return dockerAvailable === true || (dockerAvailable === undefined && containers.length > 0);
+}
+
 export interface LiveTelemetryPayload {
   mode: "live";
   compact?: boolean;
@@ -197,12 +205,17 @@ export interface LiveTelemetryPayload {
   };
   ports: Array<{
     id: string;
-    status: "up-2.5g" | "up-1g" | "down";
-    speedMbps: number;
-    duplex: string;
-    rxMbps: number;
-    txMbps: number;
-    crcErrors: number;
+    role?: string;
+    label?: string;
+    zone?: string;
+    vlanLabel?: string;
+    status?: "up-2.5g" | "up-1g" | "down" | "standby" | "unknown";
+    speedMbps?: number;
+    duplex?: string;
+    rxMbps?: number;
+    txMbps?: number;
+    crcErrors?: number;
+    linkFlaps?: number;
     ratesValid?: boolean;
   }>;
   disks: Array<{
@@ -230,6 +243,10 @@ export interface LiveTelemetryPayload {
     alias?: string;
     model?: string;
     fixedIp?: boolean;
+    localDns?: string;
+    policy?: "rule" | "direct" | "hk" | "jp" | "sg" | "tw" | "us-clean";
+    topApps?: Array<{ appId: string; mb: number }>;
+    blockedAdsToday?: number;
     online: boolean;
     iface?: string;
     band?: string;
@@ -251,19 +268,20 @@ export interface LiveTelemetryPayload {
   docker: Array<{
     id: string;
     name: string;
-    image: string;
-    stack: string;
-    status: "running" | "stopped";
-    uptime: string;
-    ports: string;
-    network: string;
-    volumes: string[];
+    image?: string;
+    stack?: string;
+    status?: string;
+    uptime?: string;
+    ports?: string;
+    network?: string;
+    volumes?: string[];
     cpuPct?: number;
     memMb?: number;
     memLimitMb?: number;
     role?: string;
     webUrl?: string;
   }>;
+  dockerAvailable?: boolean;
   privateDomains?: string[];
   proxyView?: ProxyView;
   mihomo?: {
@@ -271,6 +289,8 @@ export interface LiveTelemetryPayload {
     proxyRates?: NetworkSnapshot["wanRates"];
     proxyRatePending?: boolean;
     memorySource?: string;
+    group?: string;
+    node?: string;
     selections?: Record<string, string>;
     online: boolean;
     version?: string;
@@ -301,7 +321,7 @@ export interface LiveTelemetryPayload {
       sourceIp: string;
       host: string;
       port: number;
-      network: string;
+      network?: string;
       rule: string;
       rulePayload: string;
       egress: string;
@@ -377,24 +397,40 @@ export function inferGatewayIp(reported?: string, subnet?: string): string | und
 export function defaultPortMeta(
   id: string,
   peerName?: string,
-  wanOnline?: boolean
+  wanOnline?: boolean,
+  roleHint?: string,
+  labelHint?: string,
+  zoneHint?: string,
+  vlanHint?: string
 ): Pick<EthernetPort, "role" | "label" | "connectedTo" | "zone" | "vlanLabel" | "cableNote"> {
-  if (id.toLowerCase() === "eth0") {
+  const role: EthernetPort["role"] =
+    roleHint === "WAN1" || roleHint === "WAN2" || roleHint === "LAN" || roleHint === "MGMT"
+      ? roleHint
+      : id.toLowerCase() === "eth0"
+        ? "WAN1"
+        : "LAN";
+  const zone: EthernetPort["zone"] =
+    zoneHint === "internal" || zoneHint === "iot" || zoneHint === "vpn" || zoneHint === "external" || zoneHint === "gateway"
+      ? zoneHint
+      : role === "WAN1" || role === "WAN2"
+        ? "external"
+        : "internal";
+  if (role === "WAN1" || role === "WAN2") {
     return {
-      role: "WAN1",
-      label: "ETH0 / WAN",
-      connectedTo: wanOnline ? tr("上联 WAN (PPPoE)") : undefined,
-      zone: "external",
-      vlanLabel: "WAN",
+      role,
+      label: labelHint?.trim() || `${id.toUpperCase()} / WAN`,
+      connectedTo: wanOnline === true ? tr("上联 WAN") : undefined,
+      zone,
+      vlanLabel: vlanHint?.trim() || "WAN",
       cableNote: undefined,
     };
   }
   return {
-    role: "LAN",
-    label: `${id.toUpperCase()} / LAN`,
+    role,
+    label: labelHint?.trim() || `${id.toUpperCase()} / ${role}`,
     connectedTo: peerName,
-    zone: "internal",
-    vlanLabel: "br-lan",
+    zone,
+    vlanLabel: vlanHint?.trim() || "br-lan",
     cableNote: undefined,
   };
 }
@@ -445,11 +481,11 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
     sampledAt: 0,
     wanRates: [],
     wanUptime: null,
-    wanOnline: false,
+    wanOnline: undefined,
     scenario: "normal",
     router: {
-      model: "BKHD H31XF-N150",
-      cpuModel: "Intel N150 (4C / 4T)",
+      model: "",
+      cpuModel: "",
       osVersion: "OpenWrt",
       kernelVersion: "",
       gatewayIp: inferGatewayIp(),
@@ -466,7 +502,6 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
       wan1LatencyMs: undefined,
       wan2LatencyMs: undefined,
       ispName: "WAN (PPPoE)",
-      ispPeakMbps: 1000,
       publicState: tr("WAN 未拨号"),
     },
     apNodes: [],
@@ -531,6 +566,7 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
     },
     storage: [],
     docker: [],
+    dockerAvailable: undefined,
     plugins: [],
     historyDb: {
       retentionDays: 30,

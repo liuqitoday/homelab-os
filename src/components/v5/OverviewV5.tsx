@@ -1,9 +1,11 @@
 import { tr } from "../../i18n/index.ts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NetworkSnapshot } from "../../types/network";
-import { activeAppsOf, createLiveBaseSnapshot } from "../../engine/liveAdapter";
+import { activeAppsOf, createLiveBaseSnapshot, hasDockerObservation } from "../../engine/liveAdapter";
 import { fetchObservePings, type PingProbeItem } from "../../engine/policy6Api";
 import { pollVisible } from "../../engine/visiblePolling";
+import { isConsoleEntry } from "../../lib/appBase";
+import { useCollector, type Traffic } from "../../engine/collector";
 import { dayBytesOf, useClientDayBytes } from "../clients/ClientUi";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
@@ -18,14 +20,9 @@ interface OverviewV5Props {
   onOpenClients: () => void;
   onOpenClientDetail: (id: string) => void;
   onOpenTopology: () => void;
-  onOpenFloorplan: () => void;
-  onOpenHardware: () => void;
-  onOpenRadio: () => void;
   onOpenProxy: () => void;
-  onOpenPolicy?: () => void;
   onOpenSpeed: () => void;
   onOpenDocker: () => void;
-  onOpenDrive: () => void;
   onOpenEvents: () => void;
 }
 
@@ -50,6 +47,7 @@ const selectOverviewSlice = (s: TelemetryState) => ({
   apNodes: s.snap.apNodes,
   clients: s.snap.clients,
   docker: s.snap.docker,
+  dockerAvailable: s.snap.dockerAvailable,
   storage: s.snap.storage,
   mihomo: s.snap.mihomo,
   wanRates: s.snap.wanRates,
@@ -123,7 +121,18 @@ export function OverviewV5(props: OverviewV5Props) {
 
   // Counted by the gateway over a real 24 hours. The AP totals start when a device joins and
   // do not cover wired devices at all.
-  const dayBytes = useClientDayBytes(true);
+  const consoleMode = isConsoleEntry();
+  const samples = useCollector<Traffic>(consoleMode ? "traffic/samples?minutes=1440" : "", 300000)?.data;
+  const analyticsBytes = useClientDayBytes(!consoleMode);
+  const dayBytes = useMemo(() => {
+    if (!consoleMode) return analyticsBytes;
+    if (!samples) return null;
+    const measured = new Map<string, number>();
+    for (const d of samples.devices) {
+      if (d.mac && Number.isFinite(d.rx) && Number.isFinite(d.tx)) measured.set(d.mac.toUpperCase(), d.rx + d.tx);
+    }
+    return measured;
+  }, [consoleMode, samples, analyticsBytes]);
   const clientVolume = useCallback((c: OverviewClient) => dayBytesOf(dayBytes, c) ?? 0, [dayBytes]);
   const volumeText = useCallback((c: OverviewClient) => {
     const bytes = dayBytesOf(dayBytes, c);
@@ -133,8 +142,11 @@ export function OverviewV5(props: OverviewV5Props) {
 
   const onlineClients = useMemo(() => snap.clients.filter((c) => c.online), [snap.clients]);
   const wifiClients = useMemo(() => onlineClients.filter((c) => c.band === "5g" || c.band === "2.4g" || c.band === "iot"), [onlineClients]);
-  const upPorts = useMemo(() => snap.ports.filter((p) => p.status !== "down").length, [snap.ports]);
-  const runningDocker = useMemo(() => snap.docker.filter((d) => d.status === "running").length, [snap.docker]);
+  const dockerAvailable = hasDockerObservation(snap.dockerAvailable, snap.docker);
+  const runningDocker = useMemo(
+    () => (dockerAvailable ? snap.docker.filter((d) => d.status === "running").length : undefined),
+    [dockerAvailable, snap.docker],
+  );
   const liveApps = useMemo(
     () =>
       (activeAppsOf(snap) ?? []).filter(
@@ -150,8 +162,9 @@ export function OverviewV5(props: OverviewV5Props) {
       const down = new Array<number>(recent.length);
       const up = new Array<number>(recent.length);
       for (let i = 0; i < recent.length; i++) {
-        down[i] = (recent[i].down * 8) / 1e6;
-        up[i] = (recent[i].up * 8) / 1e6;
+        const sample = recent[i];
+        down[i] = sample ? (sample.down * 8) / 1e6 : Number.NaN;
+        up[i] = sample ? (sample.up * 8) / 1e6 : Number.NaN;
       }
       const labels =
         recent.length >= 5
@@ -176,15 +189,24 @@ export function OverviewV5(props: OverviewV5Props) {
 
   const proxyGb = snap.mihomo.proxyTrafficGb;
   const directGb = snap.mihomo.directTrafficGb;
-  const fallbackTotal =
-    typeof proxyGb === "number" && typeof directGb === "number" ? proxyGb + directGb : 0;
-  const total24hGb = snap.traffic24h && snap.traffic24h.total > 0 ? snap.traffic24h.total / 1073741824 : fallbackTotal;
+  const trafficTotalBytes =
+    samples?.rx != null && samples.tx != null
+      ? samples.rx + samples.tx
+      : snap.traffic24h && Number.isFinite(snap.traffic24h.total)
+      ? snap.traffic24h.total
+      : typeof proxyGb === "number" && typeof directGb === "number"
+        ? (proxyGb + directGb) * 1073741824
+        : undefined;
+  const total24hGb =
+    trafficTotalBytes !== undefined ? trafficTotalBytes / 1073741824 : undefined;
   const proxySharePct =
     snap.traffic24h && snap.traffic24h.total > 0
       ? Math.round((snap.traffic24h.proxy / snap.traffic24h.total) * 1000) / 10
-      : fallbackTotal > 0 && typeof proxyGb === "number"
-        ? Math.round((proxyGb / fallbackTotal) * 1000) / 10
-        : 0;
+      : trafficTotalBytes !== undefined && trafficTotalBytes > 0 && typeof proxyGb === "number"
+        ? Math.round((proxyGb / (trafficTotalBytes / 1073741824)) * 1000) / 10
+        : !consoleMode && trafficTotalBytes === 0
+          ? 0
+          : undefined;
 
   const bandClients = useMemo(
     () => wifiClients.filter((c) => (wifiBand === "5G" ? c.band === "5g" : c.band !== "5g")),
@@ -218,8 +240,6 @@ export function OverviewV5(props: OverviewV5Props) {
     [onlineClients, clientVolume],
   );
 
-  const nvmeDrive = snap.storage.find((d) => d.interface.includes("NVMe")) ?? snap.storage[0];
-  const sataDrive = snap.storage.find((d) => d.interface.includes("SATA")) ?? snap.storage[1];
   const usLatency = snap.usNodes[0]?.latencyMs;
   const measured = useMemo(
     () => bandClients.filter((c) => typeof c.signalDbm === "number" && c.signalDbm < 0),
@@ -234,8 +254,8 @@ export function OverviewV5(props: OverviewV5Props) {
   const bandWeakCount = measured.filter((c) => isWeakWifiRssi(c.signalDbm)).length;
 
   const shared = {
-    ...props, snap, pings, activeTiles, upPorts, runningDocker, chartSeries, total24hGb, proxySharePct,
-    signalDots, nvmeDrive, sataDrive, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
+    ...props, snap, pings, activeTiles, dockerAvailable, runningDocker, chartSeries, total24hGb, proxySharePct,
+    signalDots, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
   };
   if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} />;
   return (

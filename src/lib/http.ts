@@ -1,4 +1,10 @@
 import { currentLang, localizePayload, tr, trServer } from "../i18n/index.ts";
+import {
+  allowedConsoleMethod,
+  appUrl,
+  isConsoleEntry,
+  readOnlyDeniedResponse,
+} from "./appBase.ts";
 /**
  * Single HTTP client boundary for HomeLab Console.
  * Enforces timeouts, AbortSignal propagation, global 401 session lock broadcast,
@@ -163,6 +169,10 @@ export async function httpRaw(url: string, options: HttpRawOptions = {}): Promis
   } = options;
 
   const headers: Record<string, string> = { ...(rawHeaders ?? {}) };
+  const method = (rest.method ?? "GET").toUpperCase();
+  if (isConsoleEntry() && !allowedConsoleMethod(url, method)) {
+    return readOnlyDeniedResponse();
+  }
   let serializedBody: BodyInit | undefined;
   if (body !== undefined && body !== null) {
     if (isPlainBody(body)) {
@@ -186,7 +196,7 @@ export async function httpRaw(url: string, options: HttpRawOptions = {}): Promis
       ...(serializedBody !== undefined ? { body: serializedBody } : {}),
       ...(signal ? { signal } : {}),
     };
-    const res = await fetch(url, init);
+    const res = await fetch(appUrl(url), init);
     signal?.throwIfAborted();
     if (res.status === 401 && !ignoreUnauthorized) {
       emitUnauthorized();
@@ -269,6 +279,12 @@ export function httpUpload<T>(
   } = options;
 
   return new Promise<T>((resolve, reject) => {
+    if (isConsoleEntry() && !allowedConsoleMethod(url, "POST")) {
+      void readOnlyDeniedResponse().text().then((text) => {
+        reject(new HttpError(403, tr("只读控制台不允许修改网关配置"), text));
+      });
+      return;
+    }
     if (signal?.aborted) {
       reject(new DOMException(tr("已取消"), "AbortError"));
       return;
@@ -294,7 +310,7 @@ export function httpUpload<T>(
     };
 
     signal?.addEventListener("abort", onAbort, { once: true });
-    xhr.open("POST", url);
+    xhr.open("POST", appUrl(url));
     if (timeoutMs > 0) {
       xhr.timeout = timeoutMs;
     }
@@ -449,7 +465,7 @@ export function httpEventSource<T = unknown>(
     return { close: () => {}, resetIdleTimer: () => {} };
   }
 
-  const es = new EventSource(url);
+  const es = new EventSource(appUrl(url));
 
   const finish = (kind: "closed" | "error" | "timeout") => {
     if (done) return;

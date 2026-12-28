@@ -1,61 +1,47 @@
 import { tr } from "../../i18n/index.ts";
-import { useEffect, useMemo, useState } from "react";
-import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
-import { dockerProtection, useGuardedAction } from "../../components/tools/toolsApi";
-import type { DockerContainer, NetworkSnapshot } from "../../types/network";
+import { useMemo, useState } from "react";
+import type { NetworkSnapshot } from "../../types/network";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
-import { useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
+import { hasDockerObservation } from "../../engine/liveAdapter";
+import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { IconSearch as Search } from "../../components/v5/KubaiIcons";
 import { CapsuleSeg, MobileGlassHeader, OutlineSeg } from "../../components/v5/UniFiPrimitives";
-import { DockerContainerList } from "./DockerContainerList";
+import { DockerContainerList, isDockerStoppedStatus } from "./DockerContainerList";
 import { DockerContainerDetail } from "./DockerContainerDetail";
 
-const selectDocker = (s: TelemetryState) => s.snap.docker;
+const selectDocker = (s: TelemetryState) => ({
+  containers: s.snap.docker,
+  available: s.snap.dockerAvailable,
+});
 
 export interface DockerV5Props {
   snap?: NetworkSnapshot;
-  onDockerAction: (id: string, action: "start" | "stop" | "restart", confirmToken?: string) => Promise<boolean>;
 }
 
-export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
-  const storeDocker = useTelemetrySlice(selectDocker);
-  const docker = snap ? snap.docker : storeDocker;
+export function DockerV5({ snap }: DockerV5Props) {
+  const storeDocker = useTelemetrySlice(selectDocker, shallowEqual);
+  const docker = snap ? snap.docker : storeDocker.containers;
+  const dockerAvailable = hasDockerObservation(
+    snap ? snap.dockerAvailable : storeDocker.available,
+    docker,
+  );
   const compact = useCompactLayout();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "running" | "stopped">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [armedStopId, setArmedStopId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState("");
-  const guard = useGuardedAction(selectedId ?? "list");
-
-  const pendingStop = (id: string) => armedStopId === id || guard.armed === id + ":stop";
-  const pendingRestart = (id: string) => guard.armed === id + ":restart";
-  const busy = busyKey !== null || guard.running !== null;
-  useDeferPageUpdate(busy || !!armedStopId);
-  const locked = (c: DockerContainer) => dockerProtection(c.name) === "locked";
-  const canStart = (c: DockerContainer) => c.status === "stopped";
-
-  useEffect(() => {
-    setArmedStopId(null);
-    setActionError("");
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (!armedStopId) return;
-    const t = window.setTimeout(() => setArmedStopId(null), 5000);
-    return () => window.clearTimeout(t);
-  }, [armedStopId]);
 
   const runningCount = docker.filter((c) => c.status === "running").length;
-  const totalCpu = docker.reduce((s, c) => s + (c.cpuPct || 0), 0);
-  const totalMemMb = docker.reduce((s, c) => s + (c.memMb || 0), 0);
+  const running = docker.filter((c) => c.status === "running");
+  const cpuKnown = running.length > 0 && running.every((c) => typeof c.cpuPct === "number");
+  const memKnown = running.length > 0 && running.every((c) => typeof c.memMb === "number");
+  const totalCpu = cpuKnown ? running.reduce((sum, c) => sum + (c.cpuPct ?? 0), 0) : undefined;
+  const totalMemMb = memKnown ? running.reduce((sum, c) => sum + (c.memMb ?? 0), 0) : undefined;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return docker.filter((c) => {
       if (filter === "running" && c.status !== "running") return false;
-      if (filter === "stopped" && c.status === "running") return false;
+      if (filter === "stopped" && !isDockerStoppedStatus(c.status)) return false;
       if (q) {
         const hay = `${c.name} ${c.image} ${c.stack} ${c.role} ${c.ports}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -69,36 +55,16 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
     [selectedId, docker],
   );
 
-  const runAction = async (c: DockerContainer, act: "start" | "stop" | "restart") => {
-    const protection = dockerProtection(c.name);
-    if (busy || (protection === "locked" && (act !== "start" || !canStart(c)))) return;
-    const key = `${c.id}:${act}`;
-    const fail = () => setActionError(tr("{0} 操作未完成，请重试", c.name));
-    const run = async (token?: string) => {
-      setBusyKey(key);
-      try {
-        if (!(await onDockerAction(c.id, act, token))) fail();
-      } catch (err) {
-        console.warn("Docker container action failed", err);
-        fail();
-      } finally {
-        setBusyKey(null);
-      }
-    };
-    setActionError("");
-    if (act !== "start" && protection === "guarded") {
-      setArmedStopId(null);
-      guard.press(key, `docker.${act}`, c.name, run, fail);
-      return;
-    }
-    guard.disarm();
-    if (act === "stop" && armedStopId !== c.id) {
-      setArmedStopId(c.id);
-      return;
-    }
-    setArmedStopId(null);
-    await run();
-  };
+  if (!dockerAvailable) {
+    return (
+      <div className="flex flex-col gap-4 p-[14px] md:p-5">
+        {compact && <MobileGlassHeader title={tr("容器服务")} />}
+        <div role="status" className="u5-m-card p-5 text-center text-[length:var(--u5-fs-base)] text-[var(--u5-ink-2)]">
+          {tr("容器数据不可用")}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3.5 px-4 py-3 lg:gap-6 lg:px-8 lg:py-6">
@@ -121,14 +87,25 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 sm:gap-4">
           {!compact && <span className="u5-sec-title whitespace-nowrap">{tr("容器服务")}</span>}
-          <span className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ok)]">
-            {tr("{0}/{1} 运行中", runningCount, docker.length)}
+          <span
+            className={`u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] font-medium ${
+              dockerAvailable ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"
+            }`}
+          >
+            {dockerAvailable ? tr("{0}/{1} 运行中", runningCount, docker.length) : tr("不可用")}
           </span>
           <span className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-            CPU {totalCpu.toFixed(1)}%
+            CPU {totalCpu === undefined ? "—" : `${totalCpu.toFixed(1)}%`}
           </span>
           <span className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-            {tr("内存 {0}", totalMemMb >= 1024 ? `${(totalMemMb / 1024).toFixed(2)} GB` : `${Math.round(totalMemMb)} MB`)}
+            {tr(
+              "内存 {0}",
+              totalMemMb === undefined
+                ? "—"
+                : totalMemMb >= 1024
+                  ? `${(totalMemMb / 1024).toFixed(2)} GB`
+                  : `${Math.round(totalMemMb)} MB`,
+            )}
           </span>
         </div>
 
@@ -179,35 +156,15 @@ export function DockerV5({ snap, onDockerAction }: DockerV5Props) {
         </div>
       </div>
 
-      {actionError && !active && (
-        <p role="alert" className="text-[var(--u5-bad)]">
-          {actionError}
-        </p>
-      )}
-
       <DockerContainerList
         compact={compact}
         containers={filtered}
-        busy={busy}
-        busyKey={busyKey}
-        locked={locked}
-        canStart={canStart}
-        pendingStop={pendingStop}
-        pendingRestart={pendingRestart}
         onSelect={setSelectedId}
-        onAction={(c, act) => void runAction(c, act)}
       />
 
       <DockerContainerDetail
         active={active}
         compact={compact}
-        busy={busy}
-        actionError={actionError}
-        locked={locked}
-        canStart={canStart}
-        pendingStop={pendingStop}
-        pendingRestart={pendingRestart}
-        onAction={(c, act) => void runAction(c, act)}
         onClose={() => setSelectedId(null)}
       />
     </div>

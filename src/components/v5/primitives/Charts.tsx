@@ -105,9 +105,10 @@ function fmtChartPeak(val: number, unit: string): string {
   return `${val.toFixed(val < 1 ? 2 : 1)} ${unit}`;
 }
 
-export function rateSpanLabel(samples: { at: number }[]) {
-  if (samples.length < 2) return "";
-  const seconds = Math.round((samples[samples.length - 1].at - samples[0].at) / 1000);
+export function rateSpanLabel(samples: Array<{ at: number } | null>) {
+  const valid = samples.filter((sample): sample is { at: number } => sample !== null && Number.isFinite(sample.at));
+  if (valid.length < 2) return "";
+  const seconds = Math.round((valid[valid.length - 1].at - valid[0].at) / 1000);
   if (!Number.isFinite(seconds) || seconds <= 0) return "";
   return seconds < 60 ? tr("近 {0} 秒", seconds) : tr("近 {0} 分钟", Math.round(seconds / 60));
 }

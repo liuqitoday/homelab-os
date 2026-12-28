@@ -1,25 +1,19 @@
 import { tr } from "../../i18n/index.ts";
-import React from "react";
 import {
   IconArrowLeft as ArrowLeft,
   IconWifi as Wifi,
 } from "../../components/v5/KubaiIcons";
-import type { ClientDevice, NetworkSnapshot } from "../../types/network";
+import type { ClientDevice } from "../../types/network";
 import { HardwareGlyph } from "../../components/HardwareGlyph";
 import type { ClientModalTab } from "../../components/v5/ClientDetailLogsPanel";
 import type { AuditWindow } from "./useClientLogs";
 import { CapsuleSeg, fmtCompactRate, fmtGb } from "../../components/v5/UniFiPrimitives";
 import { wifiSignalTextClass } from "../../lib/signalTone";
-import { LatencyTestButton } from "./LatencyTest";
 import { CLIENT_WINDOW_OPTIONS } from "./useClientsHistory";
 
 interface ClientDetailDesktopShellProps {
   client: ClientDevice;
-  snap: NetworkSnapshot;
   bandLabel: string;
-  editingAlias: boolean;
-  aliasFormSlot: React.ReactNode;
-  nameButton: React.ReactNode;
   modalTab: ClientModalTab;
   tpWindow: AuditWindow;
   onCloseClient: () => void;
@@ -31,11 +25,7 @@ interface ClientDetailDesktopShellProps {
 
 export function ClientDetailDesktopShell({
   client,
-  snap,
   bandLabel,
-  editingAlias,
-  aliasFormSlot,
-  nameButton,
   modalTab,
   tpWindow,
   onCloseClient,
@@ -62,7 +52,9 @@ export function ClientDetailDesktopShell({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              {editingAlias ? aliasFormSlot : nameButton}
+              <span className="truncate text-[length:var(--u5-fs-lg)] font-semibold tracking-[-0.015em] text-[var(--u5-ink)]">
+                {client.alias || client.name}
+              </span>
               <span
                 className={`u5-badge ${
                   client.online
@@ -94,9 +86,6 @@ export function ClientDetailDesktopShell({
                 )}
               </span>
               <span className="flex items-center gap-x-3 font-medium text-[var(--u5-blue)]">
-                <LatencyTestButton key={client.id} client={client} snap={snap} className="hover:underline disabled:text-[var(--u5-ink-3)] disabled:no-underline">
-                  {tr("测试延迟")}
-                </LatencyTestButton>
                 {onOpenFlows && (
                   <button type="button" onClick={() => onOpenFlows(client.ip || client.alias || client.name)} className="hover:underline">
                     {tr("查看连接流")}
@@ -152,7 +141,7 @@ export function ClientDetailDesktopShell({
         >
           {(
             [
-              { id: "overview", label: tr("概览与管控") },
+              { id: "overview", label: tr("概览") },
               { id: "timeline", label: tr("访问与域名") },
               { id: "events", label: tr("上下线与漫游") },
               { id: "live", label: tr("实时 DNS") },

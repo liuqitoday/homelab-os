@@ -1,11 +1,8 @@
 import { tr } from "../../i18n/index.ts";
-import type { DockerContainer } from "../../types/network";
+import type { DockerContainer, DockerContainerStatus } from "../../types/network";
 import { ContainerLogo } from "../../components/ContainerLogo";
 import {
   IconExternalLink as ExternalLink,
-  IconPlay as Play,
-  IconRefresh as RotateCw,
-  IconSquare as Square,
 } from "../../components/v5/KubaiIcons";
 
 export function formatDockerUptime(raw?: string): string {
@@ -53,30 +50,45 @@ export function formatDockerUptime(raw?: string): string {
   return cleaned;
 }
 
+export function dockerStatusLabel(status: DockerContainerStatus): string {
+  switch (status) {
+    case "running":
+      return tr("运行中");
+    case "restarting":
+      return tr("重启中");
+    case "paused":
+      return tr("已暂停");
+    case "created":
+      return tr("未启动");
+    case "stopped":
+    case "exited":
+    case "dead":
+      return tr("已停止");
+    default:
+      return tr("状态未知");
+  }
+}
+
+export function isDockerStoppedStatus(status: DockerContainerStatus): boolean {
+  return status === "stopped" || status === "exited" || status === "dead";
+}
+
+function dockerStatusDotClass(status: DockerContainerStatus): string {
+  if (status === "running") return "bg-[var(--u5-ok)]";
+  if (status === "restarting" || status === "paused") return "bg-[var(--u5-warn)]";
+  return "bg-[var(--u5-ink-3)]";
+}
+
 export interface DockerContainerListProps {
   compact: boolean;
   containers: DockerContainer[];
-  busy: boolean;
-  busyKey: string | null;
-  locked: (c: DockerContainer) => boolean;
-  canStart: (c: DockerContainer) => boolean;
-  pendingStop: (id: string) => boolean;
-  pendingRestart: (id: string) => boolean;
   onSelect: (id: string) => void;
-  onAction: (c: DockerContainer, act: "start" | "stop" | "restart") => void;
 }
 
 export function DockerContainerList({
   compact,
   containers,
-  busy,
-  busyKey,
-  locked,
-  canStart,
-  pendingStop,
-  pendingRestart,
   onSelect,
-  onAction,
 }: DockerContainerListProps) {
   if (compact) {
     return (
@@ -86,6 +98,7 @@ export function DockerContainerList({
         ) : (
           containers.map((c) => {
             const running = c.status === "running";
+            const statusLabel = dockerStatusLabel(c.status);
             const memText =
               running && typeof c.memMb === "number"
                 ? c.memMb >= 1024
@@ -93,45 +106,52 @@ export function DockerContainerList({
                   : `${Math.round(c.memMb)} MB`
                 : "—";
             return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => onSelect(c.id)}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-[var(--u5-hover)]"
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <div className="relative shrink-0">
-                    <ContainerLogo name={c.name} image={c.image} size={32} />
-                    <span
-                      aria-label={running ? tr("运行中") : c.status === "restarting" ? tr("重启中") : tr("已停止")}
-                      className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--u5-surface)] ${
-                        running
-                          ? "bg-[var(--u5-ok)]"
-                          : c.status === "restarting"
-                            ? "bg-[var(--u5-warn)]"
-                            : "bg-[var(--u5-ink-3)]"
-                      }`}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{c.name}</span>
-                      {!running && (
-                        <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">
-                          {c.status === "restarting" ? tr("重启中") : tr("已停止")}
-                        </span>
-                      )}
+              <div key={c.id} className="flex items-center gap-2 pr-2">
+                <button
+                  type="button"
+                  onClick={() => onSelect(c.id)}
+                  className="flex min-w-0 flex-1 items-center justify-between gap-3 px-4 py-3 text-left active:bg-[var(--u5-hover)]"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="relative shrink-0">
+                      <ContainerLogo name={c.name} image={c.image} size={32} />
+                      <span
+                        aria-label={statusLabel}
+                        className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--u5-surface)] ${dockerStatusDotClass(c.status)}`}
+                      />
                     </div>
-                    <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{c.image}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{c.name}</span>
+                        {!running && (
+                          <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]">
+                            {statusLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="u5-mono mt-0.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{c.image}</div>
+                    </div>
                   </div>
-                </div>
-                <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-[length:var(--u5-fs-sm)]">
-                  <span className="font-medium text-[var(--u5-ink)]">
-                    {running && typeof c.cpuPct === "number" ? `${c.cpuPct.toFixed(1)}%` : "—"}
-                  </span>
-                  <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{memText}</span>
-                </div>
-              </button>
+                  <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-[length:var(--u5-fs-sm)]">
+                    <span className="font-medium text-[var(--u5-ink)]">
+                      {running && typeof c.cpuPct === "number" ? `${c.cpuPct.toFixed(1)}%` : "—"}
+                    </span>
+                    <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{memText}</span>
+                  </div>
+                </button>
+                {c.webUrl && (
+                  <a
+                    href={c.webUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={tr("打开 Web 管理页")}
+                    aria-label={tr("打开 {0}", c.name)}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] text-[var(--u5-blue)] active:bg-[var(--u5-hover)]"
+                  >
+                    <ExternalLink size={15} />
+                  </a>
+                )}
+              </div>
             );
           })
         )}
@@ -159,7 +179,7 @@ export function DockerContainerList({
             <th className="pr-6 text-right">{tr("内存")}</th>
             <th className="pl-4">{tr("端口映射")}</th>
             <th>{tr("运行时间")}</th>
-            <th className="text-right">{tr("操作")}</th>
+            <th className="text-right">{tr("入口")}</th>
           </tr>
         </thead>
         <tbody>
@@ -172,6 +192,7 @@ export function DockerContainerList({
           ) : (
             containers.map((c) => {
               const running = c.status === "running";
+              const statusLabel = dockerStatusLabel(c.status);
               return (
                 <tr key={c.id} onClick={() => onSelect(c.id)} className="cursor-pointer">
                   <td>
@@ -196,7 +217,7 @@ export function DockerContainerList({
                           : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
                       }`}
                     >
-                      {running ? tr("运行中") : c.status === "restarting" ? tr("重启中") : tr("已停止")}
+                      {statusLabel}
                     </span>
                   </td>
                   <td className="u5-mono whitespace-nowrap text-right">
@@ -209,60 +230,19 @@ export function DockerContainerList({
                         : `${Math.round(c.memMb)} MB`
                       : "—"}
                   </td>
-                  <td className="u5-mono truncate pl-4 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{c.ports || "host"}</td>
+                  <td className="u5-mono truncate pl-4 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{c.ports || "—"}</td>
                   <td className="u5-mono whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]" title={c.uptime}>
                     {formatDockerUptime(c.uptime)}
                   </td>
                   <td className="text-right">
-                    <div className="inline-flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        disabled={busy || locked(c)}
-                        onClick={() => onAction(c, "restart")}
-                        title={locked(c) ? tr("管理入口受保护") : pendingRestart(c.id) ? tr("确认重启") : tr("重启容器")}
-                        className="inline-flex h-7 min-w-7 items-center justify-center rounded-[var(--u5-r-xs)] px-1.5 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)] hover:bg-[var(--u5-hover)] disabled:opacity-35"
-                      >
-                        {pendingRestart(c.id) ? (
-                          tr("确认重启")
-                        ) : (
-                          <RotateCw size={13} className={busyKey === `${c.id}:restart` ? "animate-spin" : ""} />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || (locked(c) && !canStart(c))}
-                        onClick={() => onAction(c, running ? "stop" : "start")}
-                        title={
-                          locked(c) && !canStart(c)
-                            ? tr("管理入口受保护")
-                            : running
-                              ? pendingStop(c.id)
-                                ? tr("再次点击确认停止")
-                                : tr("停止容器")
-                              : tr("启动容器")
-                        }
-                        className={`inline-flex h-7 min-w-7 items-center justify-center rounded-[var(--u5-r-xs)] px-1.5 text-[length:var(--u5-fs-xs)] disabled:opacity-35 ${
-                          running && pendingStop(c.id)
-                            ? "bg-[var(--u5-bad-soft)] text-[var(--u5-bad)]"
-                            : "text-[var(--u5-ink-2)] hover:bg-[var(--u5-hover)]"
-                        }`}
-                      >
-                        {running ? (
-                          pendingStop(c.id) ? (
-                            tr("确认停止")
-                          ) : (
-                            <Square size={12} variant="fill" />
-                          )
-                        ) : (
-                          <Play size={12} variant="fill" />
-                        )}
-                      </button>
+                    <div className="inline-flex items-center justify-end" onClick={(e) => e.stopPropagation()}>
                       {c.webUrl ? (
                         <a
                           href={c.webUrl}
                           target="_blank"
                           rel="noreferrer"
                           title={tr("打开 Web 管理页")}
+                          aria-label={tr("打开 {0}", c.name)}
                           className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--u5-r-xs)] text-[var(--u5-blue)] hover:bg-[var(--u5-blue-soft)]"
                         >
                           <ExternalLink size={13} />

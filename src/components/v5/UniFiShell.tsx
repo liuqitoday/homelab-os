@@ -3,17 +3,13 @@ import { DockGlass } from "./DockGlass";
 import React, { useEffect, useRef, useState } from "react";
 import {
   IconContainer,
-  IconCpu,
   IconHome,
   IconSpeed,
   IconGlobe,
   IconGrid,
-  IconHardDrive,
   IconLaptop,
   IconPause,
   IconPlay,
-  IconSettings,
-  IconShieldCheck,
   IconTimeMachine,
   IconTopology,
   type UIIconProps,
@@ -23,6 +19,7 @@ import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { useShellTelemetry } from "../../store/telemetryStore";
 import { GlobalSearch, type SearchTarget } from "../GlobalSearch";
 import { HomeLabBrandH } from "./UniFiPrimitives";
+import { isConsoleEntry } from "../../lib/appBase.ts";
 
 export type V5Module =
   | "overview"
@@ -66,24 +63,22 @@ interface UniFiShellProps {
 
 const RAIL_PRIMARY: Array<{ id: V5Module; label: string; icon: React.ComponentType<UIIconProps> }> = [
   { id: "overview", label: tr("网络概览"), icon: IconHome },
-  { id: "topology", label: tr("拓扑与户型"), icon: IconTopology },
+  { id: "topology", label: tr("网络拓扑"), icon: IconTopology },
   { id: "clients", label: tr("网络终端"), icon: IconLaptop },
-  { id: "hardware", label: tr("硬件与射频"), icon: IconCpu },
   { id: "timeline", label: tr("时光机"), icon: IconTimeMachine },
 ];
 
 const RAIL_SERVICES: Array<{ id: V5Module; label: string; icon: React.ComponentType<UIIconProps> }> = [
   { id: "proxy", label: tr("代理与分流"), icon: IconGlobe },
-  { id: "policy", label: tr("安全与策略"), icon: IconShieldCheck },
   { id: "speed", label: tr("网络测速"), icon: IconSpeed },
   { id: "docker", label: tr("容器服务"), icon: IconContainer },
-  { id: "drive", label: tr("共享存储"), icon: IconHardDrive },
+  { id: "console", label: tr("控制台"), icon: IconGrid },
 ];
 
-// Mobile 5-Icon Floating Bottom Dock: Overview | Hardware | Clients | Proxy | Console/Settings
+// Mobile 5-Icon Floating Bottom Dock: Overview | Topology | Clients | Proxy | Console
 const MOBILE_DOCK_TABS: Array<{ id: V5Module; label: string; icon: React.ComponentType<UIIconProps> }> = [
   { id: "overview", label: tr("概览"), icon: IconHome },
-  { id: "hardware", label: tr("网关设备"), icon: IconCpu },
+  { id: "topology", label: tr("拓扑"), icon: IconTopology },
   { id: "clients", label: tr("网络终端"), icon: IconLaptop },
   { id: "proxy", label: tr("代理洞察"), icon: IconGlobe },
   { id: "console", label: tr("控制台"), icon: IconGrid },
@@ -138,7 +133,7 @@ export function UniFiShell({
   }, [activeModule, activeTab, compact]);
 
   const handleBrandReload = () => {
-    if ("serviceWorker" in navigator) {
+    if (!isConsoleEntry() && "serviceWorker" in navigator) {
       void navigator.serviceWorker
         .getRegistration()
         .then((reg) => reg?.update())
@@ -243,15 +238,10 @@ export function UniFiShell({
 
         <div className="flex shrink-0 items-center gap-1.5 pr-3">
           {(tempStr || powerStr) && (
-            <button
-              type="button"
-              onClick={() => onSelectModule("hardware")}
-              className="u5-mono mr-1.5 hidden items-center gap-1.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] transition-colors hover:text-[var(--u5-ink)] lg:inline-flex"
-              title={tr("查看硬件与温控")}
-            >
+            <span className="u5-mono mr-1.5 hidden items-center gap-1.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)] lg:inline-flex">
               {tempStr && <span>{tempStr}</span>}
               {powerStr && <span>{powerStr}</span>}
-            </button>
+            </span>
           )}
 
           <GlobalSearch snap={snap} onGo={onSearchGo} />
@@ -348,18 +338,6 @@ export function UniFiShell({
             );
           })}
 
-          <div className="flex-1" />
-
-          <button
-            type="button"
-            onClick={() => onSelectModule("settings")}
-            title={tr("网关设置")}
-            aria-label={tr("网关设置")}
-            aria-current={activeModule === "settings" ? "page" : undefined}
-            className={`u5-rail-btn ${activeModule === "settings" ? "on" : ""}`}
-          >
-            <IconSettings size={18} strokeWidth={1.75} variant={activeModule === "settings" ? "fill" : "outline"} />
-          </button>
         </aside>
         )}
 

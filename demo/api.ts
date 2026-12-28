@@ -445,6 +445,7 @@ const GET: Record<string, Handler> = {
   "dhcp/ledger": tools.dhcpLedger,
   "dns/lookup": ({ q }) => sleepThen(120, { ok: true, domain: q.get("domain"), ips: ["203.0.113.80"], isFakeIp: false, elapsedMs: 3 }),
   "security/radar": ({ q }) => tools.radar(q.get("window")),
+  speed: () => ({ external: true }),
   "speed-history": speedRuns,
   speedtest: lastSpeedRun,
   "lan-speed/ping": () => sleepThen(2, { ok: true }),

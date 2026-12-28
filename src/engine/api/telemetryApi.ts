@@ -1,6 +1,7 @@
 import { tr } from "../../i18n/index.ts";
 import { expectObject, httpRaw, isRecord } from "../../lib/http.ts";
 import type { LiveTelemetryPayload } from "../telemetryNormalize.ts";
+import type { RateSample, RateSeries } from "../../types/network.ts";
 
 function warnNonAbort(scope: string, err: unknown): void {
   if (err instanceof DOMException && err.name === "AbortError") return;
@@ -16,6 +17,27 @@ function filterRecords(value: unknown, predicate: (rec: Record<string, unknown>)
 function hasNonEmptyString(rec: Record<string, unknown>, key: string): boolean {
   const v = rec[key];
   return typeof v === "string" && v.trim().length > 0;
+}
+
+function sanitizeRateSeries(value: unknown): RateSeries {
+  if (!Array.isArray(value)) return [];
+  return value.map((item): RateSample | null => {
+    if (!isRecord(item)) return null;
+    const at = item.at;
+    const up = item.up;
+    const down = item.down;
+    if (
+      typeof at !== "number" ||
+      !Number.isFinite(at) ||
+      typeof up !== "number" ||
+      !Number.isFinite(up) ||
+      typeof down !== "number" ||
+      !Number.isFinite(down)
+    ) {
+      return null;
+    }
+    return { at, up, down };
+  });
 }
 
 function sanitizeLiveTelemetryPayload(obj: Record<string, unknown>): LiveTelemetryPayload {
@@ -36,6 +58,9 @@ function sanitizeLiveTelemetryPayload(obj: Record<string, unknown>): LiveTelemet
   if (obj.docker !== undefined) {
     out.docker = filterRecords(obj.docker, (d) => hasNonEmptyString(d, "id") && hasNonEmptyString(d, "name"));
   }
+  if (obj.dockerAvailable !== undefined) {
+    out.dockerAvailable = typeof obj.dockerAvailable === "boolean" ? obj.dockerAvailable : undefined;
+  }
   if (obj.apNodes !== undefined) {
     out.apNodes = filterRecords(obj.apNodes, (n) => hasNonEmptyString(n, "id"));
   }
@@ -43,7 +68,7 @@ function sanitizeLiveTelemetryPayload(obj: Record<string, unknown>): LiveTelemet
     out.services = filterRecords(obj.services, (s) => hasNonEmptyString(s, "id") && typeof s.name === "string");
   }
   if (obj.wanRates !== undefined) {
-    out.wanRates = filterRecords(obj.wanRates, (r) => typeof r.at === "number" && Number.isFinite(r.at));
+    out.wanRates = sanitizeRateSeries(obj.wanRates);
   }
   if (obj.wanHours !== undefined) {
     out.wanHours = filterRecords(obj.wanHours, (h) => typeof h.hour === "number" && Number.isFinite(h.hour));
@@ -61,10 +86,10 @@ function sanitizeLiveTelemetryPayload(obj: Record<string, unknown>): LiveTelemet
         m.ruleProviders = filterRecords(m.ruleProviders, (rp) => hasNonEmptyString(rp, "name"));
       }
       if (m.rates !== undefined) {
-        m.rates = filterRecords(m.rates, (r) => typeof r.at === "number" && Number.isFinite(r.at));
+        m.rates = sanitizeRateSeries(m.rates);
       }
       if (m.proxyRates !== undefined) {
-        m.proxyRates = filterRecords(m.proxyRates, (r) => typeof r.at === "number" && Number.isFinite(r.at));
+        m.proxyRates = sanitizeRateSeries(m.proxyRates);
       }
       if (m.proxies !== undefined) {
         if (isRecord(m.proxies)) {
@@ -130,6 +155,7 @@ export async function fetchLiveTelemetry(
 ): Promise<LiveTelemetryPayload | null> {
   try {
     const params = new URLSearchParams();
+    params.set("format", "full");
     if (compact) params.set("compact", "1");
     if (history) params.set("history", "1");
     const res = await httpRaw("/api/v1/telemetry" + (params.size ? "?" + params : ""), {
@@ -436,16 +462,16 @@ export interface LiveRadioStat {
   iface: string;
   ssid: string;
   band: "5 GHz" | "2.4 GHz";
-  channel: number;
-  freqGhz: string;
+  channel?: number;
+  freqGhz?: string;
   widthMhz?: number;
-  txPowerDbm: number;
-  noiseFloorDbm: number;
-  maxRateMbps: number;
-  coChannelExternal: number;
-  strongNeighbors: number;
-  strongestDbm: number;
-  clientsCount: number;
+  txPowerDbm?: number;
+  noiseFloorDbm?: number;
+  maxRateMbps?: number;
+  coChannelExternal?: number;
+  strongNeighbors?: number;
+  strongestDbm?: number;
+  clientsCount?: number;
 }
 
 export interface LiveRadioHistoryPoint {
@@ -530,7 +556,7 @@ export async function fetchLivePortHistory(signal?: AbortSignal): Promise<LivePo
     const res = await httpRaw("/api/v1/ports/history", { cache: "no-store", signal });
     if (!res.ok) return null;
     const obj = expectObject(await res.json(), tr("端口历史"));
-    return Array.isArray(obj.ports) ? (obj as unknown as LivePortHistoryResponse) : null;
+    return obj.ok === true && Array.isArray(obj.ports) ? (obj as unknown as LivePortHistoryResponse) : null;
   } catch (err) {
     warnNonAbort("fetchLivePortHistory", err);
     return null;

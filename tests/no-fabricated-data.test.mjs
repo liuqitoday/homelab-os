@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createLiveBaseSnapshot, mergeLiveTelemetry } from "../src/engine/liveAdapter.ts";
+import {
+  createLiveBaseSnapshot,
+  fetchLivePortHistory,
+  fetchLiveTelemetry,
+  hasDockerObservation,
+  mergeLiveTelemetry,
+} from "../src/engine/liveAdapter.ts";
 import { formatMbps } from "../src/engine/formatters.ts";
 import { fmtBpsRate, fmtBytes, fmtCount, fmtGb, fmtMbps, formatClock } from "../src/lib/format.ts";
 import { httpGet, HttpError, subscribeUnauthorized } from "../src/lib/http.ts";
@@ -157,4 +163,220 @@ test("unmeasured proxy/mihomo/docker/tailscale/history/AP fields stay undefined 
   assert.equal(fmtBpsRate(-5), "");
   assert.equal(fmtBpsRate(undefined, "—"), "—");
   assert.equal(formatMbps(Number.NaN), "—");
+});
+
+test("full console telemetry keeps unknown ports, containers, clients and proxy mode unmeasured", async (t) => {
+  const previousFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = previousFetch;
+  });
+  let requested = "";
+  globalThis.fetch = async (url) => {
+    requested = String(url);
+    return Response.json({
+      timestamp: 1000,
+      system: { host: "", osVersion: "" },
+      ports: [
+        {
+          id: "wan-phys",
+          role: "WAN1",
+          label: "WAN",
+          status: "unknown",
+          ratesValid: true,
+          rxMbps: 12,
+          txMbps: 3,
+        },
+      ],
+      clients: [
+        {
+          mac: "02:00:00:00:00:20",
+          ip: "192.0.2.20",
+          hostname: "",
+          online: true,
+        },
+      ],
+      apNodes: [],
+      dockerAvailable: true,
+      docker: [
+        { id: "c1", name: "sample", image: "sample:1", status: "running" },
+        { name: "missing-id", image: "sample:2", status: "stopped" },
+        { id: "c2", name: "paused", image: "sample:3", status: "paused" },
+        { id: "c3", name: "mystery", image: "sample:4", status: "mystery" },
+      ],
+      disks: [],
+      mihomo: { online: true },
+    });
+  };
+
+  const payload = await fetchLiveTelemetry(true, undefined, true);
+  assert.equal(requested, "/api/v1/telemetry?format=full&compact=1&history=1");
+  assert.ok(payload);
+
+  const snap = mergeLiveTelemetry(createLiveBaseSnapshot(), payload);
+  assert.equal(snap.router.wan1DownMbps, 12);
+  assert.equal(snap.router.wan1UpMbps, 3);
+  assert.equal(snap.ports[0].id, "WAN-PHYS");
+  assert.equal(snap.ports[0].role, "WAN1");
+  assert.equal(snap.ports[0].status, "unknown");
+  assert.equal(snap.ports[0].speedMbps, undefined);
+  assert.equal(snap.ports[0].duplex, undefined);
+  assert.equal(snap.ports[0].crcErrors, undefined);
+
+  assert.equal(snap.clients[0].fixedIp, undefined);
+  assert.equal(snap.clients[0].localDns, "");
+  assert.equal(snap.clients[0].policy, undefined);
+  assert.equal(snap.dockerAvailable, true);
+  assert.deepEqual(snap.docker.map((container) => [container.id, container.status]), [
+    ["c1", "running"],
+    ["c2", "paused"],
+    ["c3", "unknown"],
+  ]);
+  assert.equal(snap.docker[0].network, "");
+  assert.equal(snap.docker[0].ports, "");
+  assert.equal(snap.docker[0].uptime, "");
+  assert.equal(snap.mihomo.mode, "unknown");
+  assert.equal(snap.mihomo.version, "");
+  assert.equal(snap.mihomo.tunStack, "");
+});
+
+test("rate gaps survive API sanitization and WAN/Proxy series merges", async (t) => {
+  const p0 = { at: 2000, up: 100, down: 200 };
+  const p2 = { at: 6000, up: 300, down: 400 };
+  const p3 = { at: 8000, up: 500, down: 600 };
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      timestamp: 8000,
+      system: { host: "", osVersion: "", wanOnline: true },
+      ports: [],
+      clients: [],
+      apNodes: [],
+      docker: [],
+      dockerAvailable: true,
+      disks: [],
+      wanRates: [p0, null, p2],
+      mihomo: { online: true, proxyRates: [p0, null, p2] },
+    }),
+  );
+
+  const payload = await fetchLiveTelemetry(false, undefined, true);
+  assert.deepEqual(payload.wanRates, [p0, null, p2]);
+  assert.deepEqual(payload.mihomo.proxyRates, [p0, null, p2]);
+
+  const full = mergeLiveTelemetry(createLiveBaseSnapshot(), payload);
+  assert.deepEqual(full.wanRates, [p0, null, p2]);
+  assert.deepEqual(full.mihomo.proxyRates, [p0, null, p2]);
+
+  const compact = mergeLiveTelemetry(full, {
+    timestamp: 10000,
+    compact: true,
+    system: { host: "", osVersion: "", wanOnline: true },
+    ports: [],
+    clients: [],
+    apNodes: [],
+    docker: [],
+    dockerAvailable: true,
+    disks: [],
+    wanRates: [null, p2, p3],
+    mihomo: { online: true, proxyRates: [null, p2, p3] },
+  });
+  assert.deepEqual(compact.wanRates, [p0, null, p2, p3]);
+  assert.deepEqual(compact.mihomo.proxyRates, [p0, null, p2, p3]);
+});
+
+test("Docker collection availability is explicit and unavailable observations stay unavailable", () => {
+  const base = createLiveBaseSnapshot();
+  assert.equal(base.dockerAvailable, undefined);
+  assert.equal(hasDockerObservation(base.dockerAvailable, base.docker), false);
+
+  const unavailable = mergeLiveTelemetry(base, {
+    timestamp: 1000,
+    system: { host: "", osVersion: "" },
+    ports: [],
+    clients: [],
+    apNodes: [],
+    docker: [],
+    dockerAvailable: false,
+    disks: [],
+  });
+  assert.equal(unavailable.dockerAvailable, false);
+  assert.equal(hasDockerObservation(unavailable.dockerAvailable, unavailable.docker), false);
+
+  const observedEmpty = mergeLiveTelemetry(base, {
+    timestamp: 1000,
+    system: { host: "", osVersion: "" },
+    ports: [],
+    clients: [],
+    apNodes: [],
+    docker: [],
+    dockerAvailable: true,
+    disks: [],
+  });
+  assert.equal(observedEmpty.dockerAvailable, true);
+  assert.equal(hasDockerObservation(observedEmpty.dockerAvailable, observedEmpty.docker), true);
+});
+
+test("AP band counts missing from radio telemetry stay undefined instead of falling back to empty-list zeros", () => {
+  const snap = mergeLiveTelemetry(createLiveBaseSnapshot(), {
+    timestamp: 1000,
+    system: { host: "", osVersion: "", wanOnline: true },
+    ports: [],
+    clients: [],
+    apNodes: [
+      { id: "ap-a", name: "AP A" },
+      { id: "ap-b", name: "AP B", clients5g: 2 },
+    ],
+    docker: [],
+    dockerAvailable: true,
+    disks: [],
+  });
+  const [missing, partial] = snap.apNodes;
+  assert.equal(missing.clients5g, undefined);
+  assert.equal(missing.clients24g, undefined);
+  assert.equal(missing.clientsIot, undefined);
+  assert.equal(missing.clientsWired, undefined);
+  assert.equal(partial.clients5g, 2);
+  assert.equal(partial.clients24g, undefined);
+  assert.equal(partial.clientsIot, undefined);
+  assert.equal(partial.clientsWired, undefined);
+});
+
+test("proxy flow protocols stay unknown unless the collector reports a recognized protocol", () => {
+  const snap = mergeLiveTelemetry(createLiveBaseSnapshot(), {
+    timestamp: 1000,
+    system: { host: "", osVersion: "" },
+    ports: [],
+    clients: [],
+    apNodes: [],
+    docker: [],
+    dockerAvailable: true,
+    disks: [],
+    mihomo: {
+      online: true,
+      flows: [
+        { id: "tcp", sourceIp: "192.0.2.10", host: "example.com", port: 443, network: "tcp", rule: "MATCH", egress: "DIRECT", isProxy: false, downloadMb: 1, uploadMb: 0 },
+        { id: "udp", sourceIp: "192.0.2.10", host: "example.com", port: 443, network: "udp", rule: "MATCH", egress: "DIRECT", isProxy: false, downloadMb: 1, uploadMb: 0 },
+        { id: "missing", sourceIp: "192.0.2.10", host: "example.com", port: 80, rule: "MATCH", egress: "DIRECT", isProxy: false, downloadMb: 1, uploadMb: 0 },
+        { id: "other", sourceIp: "192.0.2.10", host: "example.com", port: 80, network: "sctp", rule: "MATCH", egress: "DIRECT", isProxy: false, downloadMb: 1, uploadMb: 0 },
+      ],
+    },
+  });
+  assert.deepEqual(
+    Object.fromEntries(snap.flows.map((flow) => [flow.id, flow.protocol])),
+    { tcp: "TCP/TLS", udp: "QUIC/UDP", missing: undefined, other: undefined },
+  );
+});
+
+test("ports history responses with ok:false are unavailable instead of valid empty history", async (t) => {
+  const responses = [
+    { ok: false, stepSec: 300, updatedAt: 0, ports: [] },
+    {
+      ok: true,
+      stepSec: 300,
+      updatedAt: 1000,
+      ports: [{ id: "wan", totalRxBytes: 1, totalTxBytes: 2, peakRxMbps: 3, peakTxMbps: 4, latestCrc: 0, crcDelta24h: 0, points: [] }],
+    },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json(responses.shift()));
+  assert.equal(await fetchLivePortHistory(), null);
+  assert.equal((await fetchLivePortHistory())?.ports.length, 1);
 });

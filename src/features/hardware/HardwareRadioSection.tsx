@@ -48,7 +48,11 @@ function bandChannelSummary(radio: LiveRadioStat | undefined, fallbackCount: num
       subText: tr("{0} 台在线", fallbackCount),
     };
   }
-  const crowded = radio.coChannelExternal >= 3 || radio.strongNeighbors >= 6;
+  const hasNeighborData =
+    typeof radio.coChannelExternal === "number" || typeof radio.strongNeighbors === "number";
+  const crowded =
+    (typeof radio.coChannelExternal === "number" && radio.coChannelExternal >= 3) ||
+    (typeof radio.strongNeighbors === "number" && radio.strongNeighbors >= 6);
   const highNoise = typeof radio.noiseFloorDbm === "number" && radio.noiseFloorDbm < 0 && radio.noiseFloorDbm >= -82;
   const busy = crowded || highNoise;
   const noisePart =
@@ -57,11 +61,38 @@ function bandChannelSummary(radio: LiveRadioStat | undefined, fallbackCount: num
       : tr("底噪 —");
   const widthPart = radio.widthMhz ? `${radio.widthMhz} MHz` : fmtFreqGhz(radio.freqGhz);
   return {
-    statusLabel: busy ? tr("偏忙") : tr("洁净"),
-    statusTone: busy ? "text-[var(--u5-warn)]" : "text-[var(--u5-ok)]",
-    channelTag: `CH ${radio.channel}`,
+    statusLabel: busy ? tr("偏忙") : hasNeighborData || typeof radio.noiseFloorDbm === "number" ? tr("洁净") : "—",
+    statusTone: busy
+      ? "text-[var(--u5-warn)]"
+      : hasNeighborData || typeof radio.noiseFloorDbm === "number"
+        ? "text-[var(--u5-ok)]"
+        : "text-[var(--u5-ink-3)]",
+    channelTag: typeof radio.channel === "number" && radio.channel > 0 ? `CH ${radio.channel}` : "",
     subText: `${noisePart} / ${widthPart}`,
   };
+}
+
+function radioCondition(r: LiveRadioStat): "crowded" | "clean" | "unknown" {
+  const co = typeof r.coChannelExternal === "number" ? r.coChannelExternal : undefined;
+  const strong = typeof r.strongNeighbors === "number" ? r.strongNeighbors : undefined;
+  const highNoise = typeof r.noiseFloorDbm === "number" && r.noiseFloorDbm < 0 && r.noiseFloorDbm >= -82;
+  if ((co ?? 0) >= 3 || (strong ?? 0) >= 6 || highNoise) return "crowded";
+  if (co !== undefined || strong !== undefined || typeof r.noiseFloorDbm === "number") return "clean";
+  return "unknown";
+}
+
+function neighborSummary(r: LiveRadioStat): string {
+  const count =
+    typeof r.coChannelExternal === "number"
+      ? r.coChannelExternal
+      : typeof r.strongNeighbors === "number"
+        ? r.strongNeighbors
+        : undefined;
+  const dbm =
+    typeof r.strongestDbm === "number" && r.strongestDbm < 0
+      ? ` (${r.strongestDbm} dBm)`
+      : "";
+  return count === undefined ? `—${dbm}` : `${count}${dbm}`;
 }
 
 function RadioClientsList({
@@ -280,7 +311,7 @@ function RadioAirtimeTable({
             </div>
           ) : (
             radios.map((r) => {
-              const crowded = r.coChannelExternal >= 3 || r.strongNeighbors >= 6;
+              const condition = radioCondition(r);
               return (
                 <details key={r.iface} className="group">
                   <summary className="flex cursor-pointer list-none flex-col gap-1 py-3">
@@ -291,27 +322,29 @@ function RadioAirtimeTable({
                       </div>
                       <span
                         className={`u5-badge ${
-                          crowded
+                          condition === "crowded"
                             ? "bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]"
-                            : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                            : condition === "clean"
+                              ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                              : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
                         }`}
                       >
-                        {crowded ? tr("信道拥挤") : tr("洁净良好")}
+                        {condition === "crowded" ? tr("信道拥挤") : condition === "clean" ? tr("洁净良好") : tr("未知")}
                       </span>
                     </div>
                     <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-                      <span>CH {r.channel} / {r.widthMhz ? `${r.widthMhz} MHz` : fmtFreqGhz(r.freqGhz)}</span>
+                      <span>CH {typeof r.channel === "number" && r.channel > 0 ? r.channel : "—"} / {r.widthMhz ? `${r.widthMhz} MHz` : fmtFreqGhz(r.freqGhz)}</span>
                       <span className="inline-flex items-center gap-1 text-[var(--u5-ink-3)]">
-                        <span>{tr("{0} 台", r.clientsCount)}</span>
+                        <span>{typeof r.clientsCount === "number" ? tr("{0} 台", r.clientsCount) : "—"}</span>
                         <ChevronRight size={12} className="transition-transform group-open:rotate-90" />
                       </span>
                     </div>
                   </summary>
                   <div className="u5-mono mb-3 grid grid-cols-2 gap-x-4 gap-y-1.5 rounded-[var(--u5-r-panel)] bg-[var(--u5-subtle)]/70 px-3 py-2.5 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-                    <span>{tr("功率 {0}", r.txPowerDbm ? `${r.txPowerDbm} dBm` : "—")}</span>
-                    <span>{tr("底噪 {0}", r.noiseFloorDbm ? `${r.noiseFloorDbm} dBm` : "—")}</span>
-                    <span>{tr("峰值 {0}", r.maxRateMbps ? `${Math.round(r.maxRateMbps)} Mbps` : "—")}</span>
-                    <span>{tr("邻居 {0} 个{1}", r.coChannelExternal, r.strongestDbm < 0 ? ` (${r.strongestDbm} dBm)` : "")}</span>
+                    <span>{tr("功率 {0}", typeof r.txPowerDbm === "number" ? `${r.txPowerDbm} dBm` : "—")}</span>
+                    <span>{tr("底噪 {0}", typeof r.noiseFloorDbm === "number" ? `${r.noiseFloorDbm} dBm` : "—")}</span>
+                    <span>{tr("峰值 {0}", typeof r.maxRateMbps === "number" ? `${Math.round(r.maxRateMbps)} Mbps` : "—")}</span>
+                    <span>{tr("邻居 {0} 个", neighborSummary(r))}</span>
                   </div>
                 </details>
               );
@@ -352,37 +385,39 @@ function RadioAirtimeTable({
                 </tr>
               ) : (
                 radios.map((r) => {
-                  const crowded = r.coChannelExternal >= 3 || r.strongNeighbors >= 6;
+                  const condition = radioCondition(r);
                   return (
                     <tr key={r.iface}>
                       <td>
                         <div className="font-medium text-[var(--u5-ink)]">{r.ssid || r.iface}</div>
                         <div className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                          {tr("{0} / {1} 台终端", r.iface, r.clientsCount)}
+                          {tr("{0} / {1}", r.iface, typeof r.clientsCount === "number" ? tr("{0} 台终端", r.clientsCount) : "—")}
                         </div>
                       </td>
                       <td className="u5-mono whitespace-nowrap">{r.band}</td>
                       <td className="u5-mono whitespace-nowrap font-medium">
-                        CH {r.channel} / {r.widthMhz ? `${r.widthMhz} MHz` : fmtFreqGhz(r.freqGhz)}
+                        CH {typeof r.channel === "number" && r.channel > 0 ? r.channel : "—"} / {r.widthMhz ? `${r.widthMhz} MHz` : fmtFreqGhz(r.freqGhz)}
                         <span className="ml-1.5 text-[length:var(--u5-fs-xs)] font-normal text-[var(--u5-ink-3)]">{fmtFreqGhz(r.freqGhz)}</span>
                       </td>
-                      <td className="u5-mono whitespace-nowrap">{r.txPowerDbm ? `${r.txPowerDbm} dBm` : "—"}</td>
-                      <td className="u5-mono whitespace-nowrap">{r.noiseFloorDbm ? `${r.noiseFloorDbm} dBm` : "—"}</td>
+                      <td className="u5-mono whitespace-nowrap">{typeof r.txPowerDbm === "number" ? `${r.txPowerDbm} dBm` : "—"}</td>
+                      <td className="u5-mono whitespace-nowrap">{typeof r.noiseFloorDbm === "number" ? `${r.noiseFloorDbm} dBm` : "—"}</td>
                       <td className="u5-mono whitespace-nowrap font-medium text-[var(--u5-ink)]">
-                        {r.maxRateMbps ? `${Math.round(r.maxRateMbps).toLocaleString()} Mbps` : "—"}
+                        {typeof r.maxRateMbps === "number" ? `${Math.round(r.maxRateMbps).toLocaleString()} Mbps` : "—"}
                       </td>
-                      <td className={`u5-mono whitespace-nowrap ${r.coChannelExternal >= 3 ? "text-[var(--u5-warn)]" : ""}`}>
-                        {tr("{0} 个{1}", r.coChannelExternal, r.strongestDbm < 0 ? ` (${r.strongestDbm} dBm)` : "")}
+                      <td className={`u5-mono whitespace-nowrap ${(r.coChannelExternal ?? 0) >= 3 ? "text-[var(--u5-warn)]" : ""}`}>
+                        {neighborSummary(r)}
                       </td>
                       <td className="text-right">
                         <span
                           className={`u5-badge ${
-                            crowded
+                            condition === "crowded"
                               ? "bg-[var(--u5-warn-soft)] text-[var(--u5-warn)]"
-                              : "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                              : condition === "clean"
+                                ? "bg-[var(--u5-ok-soft)] text-[var(--u5-ok)]"
+                                : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
                           }`}
                         >
-                          {crowded ? tr("信道拥挤") : tr("洁净良好")}
+                          {condition === "crowded" ? tr("信道拥挤") : condition === "clean" ? tr("洁净良好") : tr("未知")}
                         </span>
                       </td>
                     </tr>
@@ -455,7 +490,7 @@ export function HardwareRadioSection({
   const weakClients = useMemo(() => wifiOnline.filter((c) => isWeakWifiRssi(c.signalDbm)), [wifiOnline]);
   const count5g = wifiOnline.filter((c) => c.band === "5g").length;
   const count24g = wifiOnline.filter((c) => c.band === "2.4g" || c.band === "iot").length;
-  const crowdedCount = radios.filter((r) => r.coChannelExternal >= 3 || r.strongNeighbors >= 6).length;
+  const crowdedCount = radios.filter((r) => radioCondition(r) === "crowded").length;
 
   const r5g = radios.find((r) => r.band === "5 GHz");
   const r24g = radios.find((r) => r.band === "2.4 GHz");

@@ -79,6 +79,17 @@ function ProxyCategoryIcon({ id, label }: { id: string; label: string }) {
   return <KubaiLayers size={17} color={monoColor} trigger="parent" className="shrink-0" />;
 }
 
+function CurrentRoute({ snap }: { snap: NetworkSnapshot }) {
+  const path = snap.mihomo.path;
+  const title = path.join(" → ");
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-3 text-[length:var(--u5-fs-sm)]">
+      <span className="shrink-0 text-[var(--u5-ink-2)]">{tr("当前节点")}</span>
+      <span className="truncate text-right font-medium" title={title}>{path.at(-1) || "—"}</span>
+    </div>
+  );
+}
+
 function ProxyOverviewRail({
   snap,
   analyticsWin,
@@ -96,6 +107,7 @@ function ProxyOverviewRail({
   onSubTabChange,
   onChangeMode,
   onRunDelayTest,
+  readOnly,
 }: {
   snap: NetworkSnapshot;
   analyticsWin: AnalyticsWin;
@@ -111,8 +123,9 @@ function ProxyOverviewRail({
   analyticsLoaded: boolean;
   reportFailed: boolean;
   onSubTabChange: (tab: ProxySubTab) => void;
-  onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onRunDelayTest: () => Promise<void>;
+  onChangeMode?: (mode: MihomoMode) => Promise<void>;
+  onRunDelayTest?: () => Promise<void>;
+  readOnly: boolean;
 }) {
   return (
     <aside className="u5-sticky-rail u5-pane-scroll flex min-h-0 flex-col justify-start gap-3 border-r border-[var(--u5-hairline)] bg-[var(--u5-canvas)] px-4 py-4">
@@ -124,22 +137,31 @@ function ProxyOverviewRail({
           </span>
         </div>
 
-        <SafeModePicker mode={snap.mihomo.mode} onConfirmMode={(next) => void onChangeMode(next)} />
+        {!readOnly && onChangeMode && (
+          <SafeModePicker mode={snap.mihomo.mode} onConfirmMode={(next) => void onChangeMode(next)} />
+        )}
 
         <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
           <div className="flex items-center justify-between py-[3px]">
+            <span className="text-[var(--u5-ink-2)]">{tr("代理模式")}</span>
+            <span className="u5-mono font-medium text-[var(--u5-ink)]">
+              {snap.mihomo.mode === "unknown" ? "—" : snap.mihomo.mode.toUpperCase()}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-[3px]">
             <span className="text-[var(--u5-ink-2)]">{tr("内核版本")}</span>
-            <span className="u5-mono font-medium text-[var(--u5-ink)]">{snap.mihomo.version}</span>
+            <span className="u5-mono font-medium text-[var(--u5-ink)]">{snap.mihomo.version || "—"}</span>
           </div>
           <div className="flex items-center justify-between py-[3px]">
             <span className="text-[var(--u5-ink-2)]">{tr("网络栈 / 内存")}</span>
             <span className="u5-mono font-medium text-[var(--u5-ink)]">
-              {snap.mihomo.tunStack} /{" "}
+              {snap.mihomo.tunStack || "—"} /{" "}
               {typeof snap.mihomo.memoryMb === "number" && snap.mihomo.memoryMb > 0
                 ? fmtBytes(snap.mihomo.memoryMb * 1024 * 1024)
                 : "—"}
             </span>
           </div>
+          <CurrentRoute snap={snap} />
           <div className="flex items-center justify-between py-[3px]">
             <span className="text-[var(--u5-ink-2)]">{tr("活跃连接")}</span>
             <button
@@ -147,7 +169,7 @@ function ProxyOverviewRail({
               onClick={() => onSubTabChange("flows")}
               className="u5-mono font-medium text-[var(--u5-blue)] hover:underline"
             >
-              {tr("{0} 条明细", snap.mihomo.activeConnections)}
+              {tr("{0} 条明细", snap.mihomo.activeConnections ?? "—")}
             </button>
           </div>
           <div className="flex items-center justify-between py-[3px]">
@@ -157,7 +179,7 @@ function ProxyOverviewRail({
               onClick={() => onSubTabChange("policy")}
               className="u5-mono font-medium text-[var(--u5-ink)] hover:text-[var(--u5-blue)]"
             >
-              {tr("{0} 组 / {1} 条", snap.proxyGroups.length, totalRules.toLocaleString())}
+              {tr("{0} 组 / {1} 条", snap.proxyGroups.length || "—", snap.ruleProviders.length ? totalRules.toLocaleString() : "—")}
             </button>
           </div>
         </div>
@@ -197,14 +219,16 @@ function ProxyOverviewRail({
       <section className="flex flex-col gap-1 border-t border-[var(--u5-hairline)] pt-3">
         <div className="flex items-center justify-between">
           <span className="text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ink)]">{tr("核心节点延迟")}</span>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunDelayTest()}
-            className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline disabled:opacity-50"
-          >
-            {busyAction === "delay" ? tr("测延迟中...") : tr("重测延迟")}
-          </button>
+          {!readOnly && onRunDelayTest && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onRunDelayTest()}
+              className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline disabled:opacity-50"
+            >
+              {busyAction === "delay" ? tr("测延迟中...") : tr("重测延迟")}
+            </button>
+          )}
         </div>
         <div className="flex flex-col">
           {coreNodesList.map((n) => {
@@ -524,11 +548,7 @@ function ProxyOverviewMobile({
           <span className="u5-mono text-[length:var(--u5-fs-sm)] font-semibold text-[var(--u5-ok)]">{directTotal}</span>
         </div>
       </div>
-      {reportFailed && (
-        <span role="status" className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">
-          {tr("该时段统计暂不可用")}
-        </span>
-      )}
+
     </>
   );
 
@@ -586,6 +606,7 @@ function ProxyOverviewMobile({
           <span>{chartStartClock}</span>
           <span>{tr("现在")}</span>
         </div>
+        <CurrentRoute snap={snap} />
       </section>
 
       <section className="u5-m-card flex flex-col gap-3 p-4">
@@ -675,9 +696,10 @@ interface ProxyOverviewTabProps {
   totalRules: number;
   busyAction: string | null;
   onSubTabChange: (tab: ProxySubTab) => void;
-  onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onRunDelayTest: () => Promise<void>;
+  onChangeMode?: (mode: MihomoMode) => Promise<void>;
+  onRunDelayTest?: () => Promise<void>;
   onInspectFlows: (query: string) => void;
+  readOnly?: boolean;
 }
 
 export function ProxyOverviewTab({
@@ -689,6 +711,7 @@ export function ProxyOverviewTab({
   onChangeMode,
   onRunDelayTest,
   onInspectFlows,
+  readOnly = true,
 }: ProxyOverviewTabProps) {
   const [analyticsWin, setAnalyticsWin] = useState<AnalyticsWin>("24h");
   const [reportState, setReportState] = useState<{ data: LiveTrafficAnalyticsResponse | null; failed: boolean }>({
@@ -723,22 +746,30 @@ export function ProxyOverviewTab({
   const analytics = totals ? reportState.data : null;
 
   const protocolBreakdown = useMemo(() => computeProtocolBreakdown(snap.flows), [snap.flows]);
-  const proxyDownSeries = useMemo(() => snap.mihomo.proxyRates.map((r) => (r.down * 8) / 1e6), [snap.mihomo.proxyRates]);
-  const proxyUpSeries = useMemo(() => snap.mihomo.proxyRates.map((r) => (r.up * 8) / 1e6), [snap.mihomo.proxyRates]);
+  const proxyDownSeries = useMemo(
+    () => snap.mihomo.proxyRates.map((r) => (r ? (r.down * 8) / 1e6 : Number.NaN)),
+    [snap.mihomo.proxyRates],
+  );
+  const proxyUpSeries = useMemo(
+    () => snap.mihomo.proxyRates.map((r) => (r ? (r.up * 8) / 1e6 : Number.NaN)),
+    [snap.mihomo.proxyRates],
+  );
   const coreNodesList = useMemo(() => coreNodesForOverview(snap.usNodes), [snap.usNodes]);
-  const liveSpanLabel = rateSpanLabel(snap.mihomo.proxyRates) || tr("近 40 分钟");
+  const liveSpanLabel = rateSpanLabel(snap.mihomo.proxyRates) || "—";
   const chartStartClock = useMemo(
-    () => formatChartStartClock(snap.mihomo.proxyRates, snap.sampledAt),
-    [snap.mihomo.proxyRates, snap.sampledAt],
+    () => formatChartStartClock(snap.mihomo.proxyRates),
+    [snap.mihomo.proxyRates],
   );
-  const peakUpMbps = useMemo(
-    () => (proxyUpSeries.length > 0 ? Math.max(...proxyUpSeries.filter(Number.isFinite), 0) : -1),
-    [proxyUpSeries],
-  );
-  const peakDownMbps = useMemo(
-    () => (proxyDownSeries.length > 0 ? Math.max(...proxyDownSeries.filter(Number.isFinite), 0) : -1),
-    [proxyDownSeries],
-  );
+  const peakUpMbps = useMemo(() => {
+    let peak = -1;
+    for (const value of proxyUpSeries) if (Number.isFinite(value) && value > peak) peak = value;
+    return peak;
+  }, [proxyUpSeries]);
+  const peakDownMbps = useMemo(() => {
+    let peak = -1;
+    for (const value of proxyDownSeries) if (Number.isFinite(value) && value > peak) peak = value;
+    return peak;
+  }, [proxyDownSeries]);
 
   const activeRankRows = useMemo(() => {
     const rawRankRows =
@@ -840,6 +871,7 @@ export function ProxyOverviewTab({
         onSubTabChange={onSubTabChange}
         onChangeMode={onChangeMode}
         onRunDelayTest={onRunDelayTest}
+        readOnly={readOnly}
       />
 
       <main className="u5-pane-scroll flex min-h-0 min-w-0 flex-col gap-6 bg-[var(--u5-canvas)] px-4 py-6 lg:px-8">

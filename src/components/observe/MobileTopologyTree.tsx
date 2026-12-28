@@ -423,8 +423,28 @@ export function MobileTopologyTree({
 
   const wiredRates = useMemo(() => measuredRates(wiredDirect), [wiredDirect]);
   const wiredActive = (wiredRates.rxMbps ?? 0) + (wiredRates.txMbps ?? 0) > 0.0005;
-  const upPortCount = snap.ports.filter((p) => p.status !== "down").length;
+  const upPortCount = snap.ports.length && snap.ports.every((p) => p.status !== "unknown")
+    ? snap.ports.filter((p) => p.status.startsWith("up")).length
+    : undefined;
   const gwTitle = snap.router.model ? snap.router.model.split(" ")[0] : tr("主路由");
+  const wanDotClass =
+    snap.wanOnline === true
+      ? "bg-[var(--u5-ok)]"
+      : snap.wanOnline === false
+        ? "bg-[var(--u5-bad)]"
+        : "bg-[var(--u5-ink-3)]";
+  const wanTextClass =
+    snap.wanOnline === true
+      ? "font-medium text-[var(--u5-ok)]"
+      : snap.wanOnline === false
+        ? "font-medium text-[var(--u5-bad)]"
+        : "font-medium text-[var(--u5-ink-3)]";
+  const wanText =
+    snap.wanOnline === true
+      ? tr("在线")
+      : snap.wanOnline === false
+        ? tr("离线")
+        : tr("状态未知");
 
   return (
     <>
@@ -442,19 +462,18 @@ export function MobileTopologyTree({
                 {snap.router.ispDisplay || snap.router.ispName || tr("WAN 互联网")}
               </div>
               <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                {snap.router.wanIp || (snap.wanOnline ? tr("WAN1 在线") : tr("WAN 未连接"))}
+                {snap.router.wanIp ||
+                  (snap.wanOnline === true
+                    ? tr("WAN1 在线")
+                    : snap.wanOnline === false
+                      ? tr("WAN 未连接")
+                      : tr("状态未知"))}
               </div>
             </div>
           </div>
           <div className="u5-mono flex shrink-0 items-center gap-1.5 text-[length:var(--u5-fs-sm)]">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                snap.wanOnline ? "bg-[var(--u5-ok)]" : "bg-[var(--u5-bad)]"
-              }`}
-            />
-            <span className={snap.wanOnline ? "font-medium text-[var(--u5-ok)]" : "font-medium text-[var(--u5-bad)]"}>
-              {snap.wanOnline ? tr("在线") : tr("离线")}
-            </span>
+            <span className={`h-2 w-2 rounded-full ${wanDotClass}`} />
+            <span className={wanTextClass}>{wanText}</span>
             {typeof snap.router.wan1LatencyMs === "number" && snap.router.wan1LatencyMs > 0 && (
               <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
                 {Math.round(snap.router.wan1LatencyMs)} ms
@@ -476,7 +495,9 @@ export function MobileTopologyTree({
               {gwTitle}
             </div>
             <div className="u5-mono truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-              {tr("{0} 台在线 / {1}/{2} 网口", onlineClients.length, upPortCount, snap.ports.length)}
+              {upPortCount == null
+                ? tr("在线 {0}", onlineClients.length)
+                : tr("{0} 台在线 / {1}/{2} 网口", onlineClients.length, upPortCount, snap.ports.length)}
             </div>
           </div>
           <div className="u5-mono flex shrink-0 flex-col items-end gap-0.5 text-right text-[length:var(--u5-fs-sm)] font-semibold leading-tight">

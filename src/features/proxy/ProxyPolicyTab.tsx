@@ -60,6 +60,7 @@ function PolicyNodeGrid({
   selectionMap,
   switchingGroupId,
   onPickOption,
+  readOnly,
 }: {
   group: ProxyGroup;
   colsClass: string;
@@ -67,8 +68,9 @@ function PolicyNodeGrid({
   selectionMap: Map<string, string>;
   switchingGroupId: string | null;
   onPickOption: (g: ProxyGroup, opt: string) => void;
+  readOnly: boolean;
 }) {
-  const sortedOpts = sortOptionsForGroup(group.options, nodeMap);
+  const sortedOpts = readOnly ? group.options : sortOptionsForGroup(group.options, nodeMap);
   return (
     <div className={`grid min-w-0 gap-2.5 ${colsClass}`}>
       {sortedOpts.map((opt) => {
@@ -76,22 +78,24 @@ function PolicyNodeGrid({
         const resolved = selectionPath(opt, selectionMap).at(-1) ?? opt;
         const node = nodeMap.get(resolved) ?? nodeMap.get(opt);
         const tier = proxyOptionPriority(opt);
-        const canPick = group.mode === "select" && !active && node?.status !== "tripped" && !switchingGroupId;
+        const canPick = !readOnly && group.mode === "select" && !active && node?.status !== "tripped" && !switchingGroupId;
 
         return (
           <button
             key={opt}
             type="button"
-            disabled={!canPick && !active}
-            aria-pressed={active}
+            disabled={readOnly || (!canPick && !active)}
+            aria-pressed={readOnly ? undefined : active}
             title={selectionPath(opt, selectionMap).join(" → ")}
-            onClick={() => onPickOption(group, opt)}
+            onClick={readOnly ? undefined : () => onPickOption(group, opt)}
             className={`flex min-w-0 flex-col justify-between gap-2 rounded-[var(--u5-r-panel)] border px-4 py-3 text-left transition ${
               active
                 ? "border-[var(--u5-blue)] bg-[var(--u5-selected)]"
                 : canPick
                   ? "border-[var(--u5-hairline)] bg-[var(--u5-surface)] hover:border-[var(--u5-blue)]/60 hover:bg-[var(--u5-hover)]"
-                  : "border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/55 opacity-75"
+                  : readOnly
+                    ? "border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/55"
+                    : "border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/55 opacity-75"
             }`}
           >
             <div className="flex min-w-0 items-center justify-between gap-1.5">
@@ -262,11 +266,12 @@ interface PolicyViewSharedProps {
   busyAction: string | null;
   analytics24h: LiveTrafficAnalyticsResponse | null;
   analyticsLoading: boolean;
-  onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onRunDelayTest: (groupName?: string) => Promise<void>;
-  onRunUpdateRules: () => Promise<void>;
+  onChangeMode?: (mode: MihomoMode) => Promise<void>;
+  onRunDelayTest?: (groupName?: string) => Promise<void>;
+  onRunUpdateRules?: () => Promise<void>;
   onPickOption: (g: ProxyGroup, opt: string) => void;
   onInspectFlows?: (query: string) => void;
+  readOnly: boolean;
 }
 
 function normalizeMatchKey(val: string | undefined): string {
@@ -536,6 +541,7 @@ function PolicyDesktopView({
   onRunUpdateRules,
   onPickOption,
   onInspectFlows,
+  readOnly,
 }: PolicyViewSharedProps) {
   const activeRoute = activePolicyGroup ? selectionPath(activePolicyGroup.selected, selectionMap) : [];
   const activeLeaf = activeRoute.at(-1) ?? activePolicyGroup?.selected ?? "";
@@ -554,7 +560,9 @@ function PolicyDesktopView({
           ]}
         />
 
-        <SafeModePicker mode={snap.mihomo.mode} onConfirmMode={(next) => void onChangeMode(next)} />
+        {!readOnly && onChangeMode && (
+          <SafeModePicker mode={snap.mihomo.mode} onConfirmMode={(next) => void onChangeMode(next)} />
+        )}
 
         <div className="flex items-center gap-1.5">
           <div className="u5-search min-w-0 flex-1">
@@ -569,16 +577,18 @@ function PolicyDesktopView({
               aria-label={tr("搜索策略组或节点")}
             />
           </div>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunDelayTest()}
-            title={tr("全部测延迟")}
-            className="u5-btn u5-btn-secondary shrink-0"
-          >
-            <Zap size={12} className={busyAction === "delay" ? "animate-pulse text-[var(--u5-blue)]" : ""} />
-            <span>{busyAction === "delay" ? tr("测速中…") : tr("全部测延迟")}</span>
-          </button>
+          {!readOnly && onRunDelayTest && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onRunDelayTest()}
+              title={tr("全部测延迟")}
+              className="u5-btn u5-btn-secondary shrink-0"
+            >
+              <Zap size={12} className={busyAction === "delay" ? "animate-pulse text-[var(--u5-blue)]" : ""} />
+              <span>{busyAction === "delay" ? tr("测速中…") : tr("全部测延迟")}</span>
+            </button>
+          )}
         </div>
 
         <div className="-mx-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overscroll-y-contain border-t border-[var(--u5-hairline)] px-1 pb-6 pt-2.5">
@@ -682,46 +692,52 @@ function PolicyDesktopView({
                   : tr("规则集合与故障记录 ({0})", snap.ruleProviders.length)}
               </span>
               <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-                {tr("{0} / {1} / 共 {2} 条分流规则", snap.mihomo.version, snap.mihomo.tunStack, totalRules.toLocaleString())}
+                {tr("{0} / {1} / 共 {2} 条分流规则", snap.mihomo.version || "—", snap.mihomo.tunStack || "—", totalRules.toLocaleString())}
               </span>
             </div>
           )}
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onRunUpdateRules()}
-              title={tr("更新分流规则")}
-              className="u5-btn u5-btn-secondary"
-            >
-              <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin text-[var(--u5-blue)]" : ""} />
-              <span>{tr("更新规则")}</span>
-            </button>
-          </div>
+          {!readOnly && onRunUpdateRules && (
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void onRunUpdateRules()}
+                title={tr("更新分流规则")}
+                className="u5-btn u5-btn-secondary"
+              >
+                <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin text-[var(--u5-blue)]" : ""} />
+                <span>{tr("更新规则")}</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="rounded-[var(--u5-r-ctrl)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3.5 py-1 [&>section]:!gap-2 [&>section]:!border-b-0 [&>section]:!pb-0">
-          <AutopilotCard variant="flat" />
-        </div>
+        {!readOnly && (
+          <div className="rounded-[var(--u5-r-ctrl)] border border-[var(--u5-hairline)] bg-[var(--u5-surface)] px-3.5 py-1 [&>section]:!gap-2 [&>section]:!border-b-0 [&>section]:!pb-0">
+            <AutopilotCard variant="flat" />
+          </div>
+        )}
 
         {policySubView === "groups" && activePolicyGroup && (
           <>
             <section className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="u5-sec-title">{tr("候选节点 ({0})", activePolicyGroup.options.length)}</span>
-                <button
-                  type="button"
-                  disabled={busyAction !== null}
-                  onClick={() => void onRunDelayTest(activePolicyGroup.name)}
-                  className="u5-btn u5-btn-secondary"
-                >
-                  <Zap
-                    size={13}
-                    className={busyAction === `delay:${activePolicyGroup.name}` ? "animate-pulse text-[var(--u5-blue)]" : ""}
-                  />
-                  <span>{busyAction === `delay:${activePolicyGroup.name}` ? tr("测延迟中...") : tr("本组测延迟")}</span>
-                </button>
+                {!readOnly && onRunDelayTest && (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => void onRunDelayTest(activePolicyGroup.name)}
+                    className="u5-btn u5-btn-secondary"
+                  >
+                    <Zap
+                      size={13}
+                      className={busyAction === `delay:${activePolicyGroup.name}` ? "animate-pulse text-[var(--u5-blue)]" : ""}
+                    />
+                    <span>{busyAction === `delay:${activePolicyGroup.name}` ? tr("测延迟中...") : tr("本组测延迟")}</span>
+                  </button>
+                )}
               </div>
               <PolicyNodeGrid
                 group={activePolicyGroup}
@@ -730,6 +746,7 @@ function PolicyDesktopView({
                 selectionMap={selectionMap}
                 switchingGroupId={switchingGroupId}
                 onPickOption={onPickOption}
+                readOnly={readOnly}
               />
             </section>
 
@@ -780,6 +797,7 @@ function PolicyMobileView({
   onRunDelayTest,
   onRunUpdateRules,
   onPickOption,
+  readOnly,
 }: PolicyViewSharedProps & {
   openGroups: Record<string, boolean>;
   setOpenGroups: (val: Record<string, boolean> | ((prev: Record<string, boolean>) => Record<string, boolean>)) => void;
@@ -813,9 +831,11 @@ function PolicyMobileView({
         ]}
       />
 
-      <div className="flex items-center gap-2">
-        <SafeModePicker mode={snap.mihomo.mode} compact onConfirmMode={(next) => void onChangeMode(next)} />
-        {policySubView === "groups" ? (
+      {policySubView === "groups" && (
+        <div className="flex items-center gap-2">
+          {!readOnly && onChangeMode && (
+            <SafeModePicker mode={snap.mihomo.mode} compact onConfirmMode={(next) => void onChangeMode(next)} />
+          )}
           <div className="u5-search u5-search-raised min-w-0 flex-1">
             <Search size={13} className="shrink-0 text-[var(--u5-ink-3)]" />
             <input
@@ -828,41 +848,45 @@ function PolicyMobileView({
               aria-label={tr("搜索策略组或节点")}
             />
           </div>
-        ) : (
-          <div className="flex-1" />
-        )}
-        <button
-          type="button"
-          className={`u5-btn u5-btn-secondary u5-btn-icon shrink-0 ${bulkOpen ? "!border-[var(--u5-blue)] !text-[var(--u5-blue)]" : ""}`}
-          aria-expanded={bulkOpen}
-          aria-label={tr("更多操作")}
-          onClick={() => setBulkOpen(!bulkOpen)}
-        >
-          <MoreHorizontal size={16} strokeWidth={1.9} aria-hidden="true" />
-          <span className="sr-only">{tr("更多操作")}</span>
-        </button>
-      </div>
+          {!readOnly && (onRunDelayTest || onRunUpdateRules) && (
+            <button
+              type="button"
+              className={`u5-btn u5-btn-secondary u5-btn-icon shrink-0 ${bulkOpen ? "!border-[var(--u5-blue)] !text-[var(--u5-blue)]" : ""}`}
+              aria-expanded={bulkOpen}
+              aria-label={tr("更多操作")}
+              onClick={() => setBulkOpen(!bulkOpen)}
+            >
+              <MoreHorizontal size={16} strokeWidth={1.9} aria-hidden="true" />
+              <span className="sr-only">{tr("更多操作")}</span>
+            </button>
+          )}
+        </div>
+      )}
 
-      {bulkOpen && (
+      {!readOnly && bulkOpen && (
         <div className="flex items-center justify-end gap-2">
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunUpdateRules()}
-            className="u5-btn u5-btn-secondary shrink-0"
-          >
-            <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin" : ""} />
-            <span>{tr("更新规则")}</span>
-          </button>
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void onRunDelayTest()}
-            className="u5-btn u5-btn-primary shrink-0"
-          >
-            <Zap size={13} />
-            <span>{busyAction === "delay" ? tr("测延迟中...") : tr("全部测延迟")}</span>
-          </button>
+          {onRunUpdateRules && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onRunUpdateRules()}
+              className="u5-btn u5-btn-secondary shrink-0"
+            >
+              <RefreshCw size={13} className={busyAction === "rules" ? "animate-spin" : ""} />
+              <span>{tr("更新规则")}</span>
+            </button>
+          )}
+          {onRunDelayTest && (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void onRunDelayTest()}
+              className="u5-btn u5-btn-primary shrink-0"
+            >
+              <Zap size={13} />
+              <span>{busyAction === "delay" ? tr("测延迟中...") : tr("全部测延迟")}</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -896,7 +920,7 @@ function PolicyMobileView({
 
       {policySubView === "groups" && (
         <section className="u5-m-card divide-y divide-[var(--u5-hairline)] overflow-hidden">
-          {!policyQuery.trim() && <ProxyMobileAutopilotRow />}
+          {!readOnly && !policyQuery.trim() && <ProxyMobileAutopilotRow />}
           {filteredPolicyGroups.map((g) => {
             const expanded = Object.hasOwn(openGroups, g.id) ? openGroups[g.id] : Boolean(policyQuery.trim());
             const route = selectionPath(g.selected, selectionMap);
@@ -953,15 +977,17 @@ function PolicyMobileView({
                   <div className="flex flex-col gap-3 border-t border-[var(--u5-hairline)] bg-[var(--u5-subtle)]/35 px-4 py-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("当前：{0}", leaf)}</span>
-                      <button
-                        type="button"
-                        disabled={busyAction !== null}
-                        onClick={() => void onRunDelayTest(g.name)}
-                        className="u5-btn u5-btn-secondary shrink-0"
-                      >
-                        <Zap size={11} className={groupTesting ? "animate-pulse text-[var(--u5-blue)]" : ""} />
-                        <span>{groupTesting ? tr("测延迟中…") : tr("测延迟")}</span>
-                      </button>
+                      {!readOnly && onRunDelayTest && (
+                        <button
+                          type="button"
+                          disabled={busyAction !== null}
+                          onClick={() => void onRunDelayTest(g.name)}
+                          className="u5-btn u5-btn-secondary shrink-0"
+                        >
+                          <Zap size={11} className={groupTesting ? "animate-pulse text-[var(--u5-blue)]" : ""} />
+                          <span>{groupTesting ? tr("测延迟中…") : tr("测延迟")}</span>
+                        </button>
+                      )}
                     </div>
                     <PolicyNodeGrid
                       group={g}
@@ -970,6 +996,7 @@ function PolicyMobileView({
                       selectionMap={selectionMap}
                       switchingGroupId={switchingGroupId}
                       onPickOption={onPickOption}
+                      readOnly={readOnly}
                     />
                   </div>
                 )}
@@ -1003,11 +1030,12 @@ interface ProxyPolicyTabProps {
   totalRules: number;
   busyAction: string | null;
   onSubTabChange: (tab: ProxySubTab) => void;
-  onChangeMode: (mode: MihomoMode) => Promise<void>;
-  onSelectProxy: (group: string, node: string) => Promise<void>;
-  onRunDelayTest: (groupName?: string) => Promise<void>;
-  onRunUpdateRules: () => Promise<void>;
+  onChangeMode?: (mode: MihomoMode) => Promise<void>;
+  onSelectProxy?: (group: string, node: string) => Promise<void>;
+  onRunDelayTest?: (groupName?: string) => Promise<void>;
+  onRunUpdateRules?: () => Promise<void>;
   onInspectFlows?: (query: string) => void;
+  readOnly?: boolean;
 }
 
 export function ProxyPolicyTab({
@@ -1021,6 +1049,7 @@ export function ProxyPolicyTab({
   onRunDelayTest,
   onRunUpdateRules,
   onInspectFlows,
+  readOnly = true,
 }: ProxyPolicyTabProps) {
   const [policySubView, setPolicySubView] = useState<PolicySubView>("groups");
   const [policyQuery, setPolicyQuery] = useState("");
@@ -1060,7 +1089,7 @@ export function ProxyPolicyTab({
   );
   const filteredPolicyGroups = useMemo(() => {
     const q = policyQuery.trim().toLowerCase();
-    const base = showInternalGroups || q ? [...primaryPolicyGroups, ...internalPolicyGroups] : primaryPolicyGroups;
+    const base = showInternalGroups || q ? snap.proxyGroups : primaryPolicyGroups;
     if (!q) return base;
     return base.filter(
       (g) =>
@@ -1068,7 +1097,7 @@ export function ProxyPolicyTab({
         g.selected.toLowerCase().includes(q) ||
         g.options.some((opt) => opt.toLowerCase().includes(q)),
     );
-  }, [primaryPolicyGroups, internalPolicyGroups, showInternalGroups, policyQuery]);
+  }, [primaryPolicyGroups, snap.proxyGroups, showInternalGroups, policyQuery]);
 
   const regionPoolsList = useMemo(() => {
     const filtered = snap.regionPools.filter(isRegionPoolEntry);
@@ -1077,12 +1106,13 @@ export function ProxyPolicyTab({
 
   const activePolicyGroup: ProxyGroup | null =
     filteredPolicyGroups.find((g) => g.id === selectedPolicyGroupId) ??
+    filteredPolicyGroups.find((g) => g.name === snap.mihomo.path[0]) ??
     filteredPolicyGroups.find((g) => defaultExpanded(g)) ??
     filteredPolicyGroups[0] ??
     null;
 
   const handlePickOption = (group: ProxyGroup, opt: string) => {
-    if (switchingGroupId || group.mode !== "select" || group.selected === opt) return;
+    if (readOnly || !onSelectProxy || switchingGroupId || group.mode !== "select" || group.selected === opt) return;
     setSwitchingGroupId(group.id);
     void onSelectProxy(group.name, opt).finally(() => {
       setSwitchingGroupId(null);
@@ -1115,6 +1145,7 @@ export function ProxyPolicyTab({
     onRunUpdateRules,
     onPickOption: handlePickOption,
     onInspectFlows,
+    readOnly,
   };
 
   return compact ? (

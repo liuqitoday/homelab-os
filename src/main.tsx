@@ -11,7 +11,6 @@ watchPageUpdates();
 
 // Texts are resolved while modules load, so the app may only be imported once the language is set.
 void bootLang().then(() => {
-  if (import.meta.env.MODE === "console") return import("./console/mount");
   if (import.meta.env.DEV && window.location.pathname.endsWith("/v0-preview.html")) return import("./v0Main");
   return import("./render");
 });

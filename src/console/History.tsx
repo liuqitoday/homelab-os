@@ -1,0 +1,95 @@
+import { useContext, useState } from "react";
+import { CapsuleSeg } from "../components/v5/UniFiPrimitives";
+import { LiveRefresh } from "../engine/visiblePolling";
+import { tr } from "../i18n";
+import { useCollector, type Traffic } from "../engine/collector";
+import { fmtBytes } from "../lib/format";
+import { Devices, Usage, Pair } from "./Traffic";
+import "./console.css";
+
+const windows = [
+  { id: "60", label: tr("1 小时") },
+  { id: "1440", label: tr("24 小时") },
+  { id: "7d", label: tr("7 天") },
+  { id: "30d", label: tr("30 天") },
+  { id: "month", label: tr("月累计") },
+] as const;
+type WindowKey = (typeof windows)[number]["id"];
+export function History({ revision = 0, mac = "" }: { revision?: number; mac?: string }) {
+  const live = useContext(LiveRefresh);
+  const [period, setPeriod] = useState<WindowKey>("7d");
+  const [end, selectEnd] = useState("");
+  const archive = period === "month";
+  const daily = period.endsWith("d");
+  const path = archive
+    ? end || "current"
+    : daily
+      ? "history?days=" + period.slice(0, -1) + (end ? "&end=" + end : "")
+      : "samples?minutes=" +
+        period +
+        (end ? "&end=" + Date.parse(end + "T23:59:59+08:00") / 1000 : "");
+  const result = useCollector<Traffic>(
+    "traffic/" + path,
+    end || !live ? 0 : 300000,
+    revision,
+  );
+  const data = result?.data;
+  const traffic = mac && data ? { ...data, devices: data.devices.filter((d) => d.mac.toUpperCase() === mac.toUpperCase()) } : data;
+  const label = archive
+    ? tr("月累计")
+    : daily
+      ? tr("每日流量")
+      : period === "1440"
+        ? tr("每小时流量")
+        : tr("设备流量 / 5 分钟");
+  return (
+    <>
+      <div className="hc-window">
+        <CapsuleSeg
+          value={period}
+          options={windows}
+          onChange={setPeriod}
+          ariaLabel={tr("统计时段")}
+        />
+        <div className="flex items-center gap-2">
+          <input
+            className="u5-input"
+            type="date"
+            value={end}
+            aria-label={tr("截止日期")}
+            onChange={(e) => selectEnd(e.target.value)}
+          />
+          <button
+            className="u5-btn u5-btn-ghost"
+            disabled={!end}
+            onClick={() => selectEnd("")}
+          >
+            {tr("最新")}
+          </button>
+        </div>
+      </div>
+      {mac ? null : archive ? (
+        <section className="u5-m-card hc-chart">
+          <header>
+            <h2>{label}</h2>
+            <small>{traffic?.date || "—"}</small>
+          </header>
+          <Pair up={fmtBytes(traffic?.tx)} down={fmtBytes(traffic?.rx)} />
+          <footer>{tr("含 DROP 尝试流量")}</footer>
+        </section>
+      ) : (
+        <Usage
+          key={path}
+          title={label}
+          traffic={traffic}
+          failed={result?.failed}
+        />
+      )}
+      <Devices
+        title={tr("设备流量")}
+        traffic={traffic}
+        failed={result?.failed}
+      />
+    </>
+  );
+}

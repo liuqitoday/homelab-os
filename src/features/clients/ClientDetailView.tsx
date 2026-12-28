@@ -1,6 +1,5 @@
 import { tr } from "../../i18n/index.ts";
-import React from "react";
-import { IconChevronRight as ChevronRight, IconPencil as Pencil } from "../../components/v5/KubaiIcons";
+import { IconChevronRight as ChevronRight } from "../../components/v5/KubaiIcons";
 import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
 import type {
   LiveClientAuditDomain,
@@ -10,16 +9,12 @@ import type {
 import { classifyAppCategory } from "../../engine/appCategory";
 import { ClientPathStrip } from "../../components/v5/ClientPathStrip";
 import { ConnectionLogList } from "../../components/v5/ConnectionLogList";
-import { ToggleSwitch } from "../../components/ui/Primitives";
-import { DevicePauseControls } from "../../components/control/DevicePauseControls";
-import { ConnectivityDiagnoser } from "../../components/control/ConnectivityDiagnoser";
 import { ClientDetailLogsPanel, type ClientModalTab } from "../../components/v5/ClientDetailLogsPanel";
 import { DualAreaChart, InsetKeyValueRow, fmtCompactRate, fmtGb } from "../../components/v5/UniFiPrimitives";
 import { fmtBytes } from "../../lib/format";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { ClientDetailMobileShell } from "./ClientDetailMobileShell";
 import { ClientDetailDesktopShell } from "./ClientDetailDesktopShell";
-import { HostServicesCard } from "../../components/services/HostServicesCard";
 import { formatBandLabel, formatPolicyLabel } from "./useClientsHistory";
 import type { AuditWindow } from "./useClientLogs";
 
@@ -27,9 +22,6 @@ interface ClientDetailViewProps {
   client: ClientDevice;
   snap: NetworkSnapshot;
   compact: boolean;
-  editingAlias: boolean;
-  aliasFormSlot: React.ReactNode;
-  detailPolicySlot: React.ReactNode;
   modalTab: ClientModalTab;
   tpWindow: AuditWindow;
   seriesWindow?: AuditWindow;
@@ -39,10 +31,7 @@ interface ClientDetailViewProps {
   winUpGb?: number;
   recentLogs: LiveClientAuditEvent[];
   recentDomains: LiveClientAuditDomain[];
-  onStartEditAlias: () => void;
   onCloseClient: () => void;
-  onToggleFixedIp: (id: string) => void;
-  onOpenPolicy?: (mac: string) => void;
   onOpenFlows?: (query?: string) => void;
   onOpenTimeline?: () => void;
   onModalTabChange: (tab: ClientModalTab) => void;
@@ -217,119 +206,114 @@ function ClientAppsAndLogsSection({
   );
 }
 
-function ClientGovernanceSection({
+function ClientProfileSection({
   client,
   bandLabel,
   policyLabel,
   compact,
-  detailPolicySlot,
-  onToggleFixedIp,
   onOpenTimeline,
 }: {
   client: ClientDevice;
   bandLabel: string;
   policyLabel: string;
   compact: boolean;
-  detailPolicySlot: React.ReactNode;
-  onToggleFixedIp: (id: string) => void;
   onOpenTimeline: () => void;
 }) {
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
       <section className="u5-m-card u5-detail-card flex flex-col p-4 md:border md:border-[var(--u5-hairline)] md:shadow-none lg:col-span-7">
-        <div className="mb-2 flex h-6 items-center justify-between text-[length:var(--u5-fs-md)]">
-          <span className="font-semibold text-[var(--u5-ink)]">{tr("设备管控")}</span>
+        <div className="mb-2 flex h-6 items-center text-[length:var(--u5-fs-md)]">
+          <span className="font-semibold text-[var(--u5-ink)]">{tr("终端档案")}</span>
         </div>
 
-        <div className="flex min-h-[44px] items-center justify-between gap-3 text-[length:var(--u5-fs-base)]">
-          <span className="text-[var(--u5-ink)]">{tr("静态 IP 绑定")}</span>
-          <div className="flex items-center gap-3">
-            {client.ip && <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{client.ip}</span>}
-            <ToggleSwitch
-              checked={client.fixedIp}
-              ariaLabel={tr("静态 IP 绑定")}
-              onChange={() => onToggleFixedIp(client.id)}
-            />
+        <div className="divide-y divide-[var(--u5-hairline)] text-[length:var(--u5-fs-base)]">
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <span className="text-[var(--u5-ink-2)]">{tr("IP 地址")}</span>
+            <span className="u5-mono truncate text-right text-[var(--u5-ink)]">{client.ip || "—"}</span>
+          </div>
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <span className="text-[var(--u5-ink-2)]">{tr("MAC 地址")}</span>
+            <span className="u5-mono truncate text-right text-[var(--u5-ink)]">{client.mac || "—"}</span>
+          </div>
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <span className="text-[var(--u5-ink-2)]">{tr("地址分配")}</span>
+            <span className="text-[var(--u5-ink)]">
+              {client.fixedIp === true ? tr("固定 IP") : client.fixedIp === false ? tr("动态分配") : "—"}
+            </span>
+          </div>
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <span className="text-[var(--u5-ink-2)]">{tr("接入节点")}</span>
+            <span className="truncate text-right text-[var(--u5-ink)]">{client.uplinkLabel || tr("主路由")}</span>
+          </div>
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <span className="text-[var(--u5-ink-2)]">{tr("频段 / 信号")}</span>
+            <span
+              className={`truncate text-right ${
+                client.band !== "wired" && typeof client.signalDbm === "number" && client.signalDbm < 0
+                  ? `font-medium ${wifiSignalTextClass(client.signalDbm)}`
+                  : "text-[var(--u5-ink)]"
+              }`}
+            >
+              {client.band === "wired"
+                ? bandLabel
+                : `${client.ssid || bandLabel}${
+                    typeof client.signalDbm === "number" && client.signalDbm < 0 ? ` (${client.signalDbm} dBm)` : ""
+                  }`}
+            </span>
+          </div>
+          <div className="flex min-h-[44px] items-center justify-between gap-3">
+            <span className="text-[var(--u5-ink-2)]">{tr("代理分流策略")}</span>
+            <span
+              className={`text-[length:var(--u5-fs-sm)] font-medium ${
+                client.policy === "rule"
+                  ? "text-[var(--u5-ink-2)]"
+                  : client.policy === "direct"
+                    ? "text-[var(--u5-ok)]"
+                    : client.policy
+                      ? "text-[var(--u5-blue)]"
+                      : "text-[var(--u5-ink-3)]"
+              }`}
+            >
+              {policyLabel}
+            </span>
           </div>
         </div>
-
-        <div className="flex min-h-[44px] items-center justify-between gap-3 border-t border-[var(--u5-hairline)] text-[length:var(--u5-fs-base)]">
-          <span className="text-[var(--u5-ink)]">{tr("代理分流策略")}</span>
-          <span
-            className={`text-[length:var(--u5-fs-sm)] font-medium ${
-              client.policy === "rule"
-                ? "text-[var(--u5-ink-2)]"
-                : client.policy === "direct"
-                  ? "text-[var(--u5-ok)]"
-                  : "text-[var(--u5-blue)]"
-            }`}
-          >
-            {policyLabel}
-          </span>
-        </div>
-
-        <div className="border-t border-[var(--u5-hairline)]">
-          <DevicePauseControls
-            key={client.mac}
-            mac={client.mac}
-            name={client.alias || client.name}
-            wired={client.band === "wired"}
-          />
-        </div>
-        <div className="flex flex-1 flex-col">{detailPolicySlot}</div>
+        <button
+          type="button"
+          onClick={onOpenTimeline}
+          className="mt-2 flex min-h-10 items-center gap-1 self-start text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
+        >
+          <span>{tr("查看 90 天日志")}</span>
+          <ChevronRight size={14} />
+        </button>
       </section>
 
       {compact ? (
         <section className="u5-m-card divide-y divide-[var(--u5-hairline)]">
-          <InsetKeyValueRow label={tr("IP 地址")} value={client.ip || "—"} copyValue={client.ip || undefined} />
-          <InsetKeyValueRow label={tr("MAC 地址")} value={client.mac || "—"} copyValue={client.mac || undefined} />
           <InsetKeyValueRow label={tr("主机名")} value={client.localDns || client.hostname || "—"} />
-          <InsetKeyValueRow label={tr("接入节点")} value={client.uplinkLabel || tr("主路由")} />
           <InsetKeyValueRow label={tr("设备型号")} value={client.model || client.name || "—"} />
-          <button
-            type="button"
-            onClick={onOpenTimeline}
-            className="flex min-h-[48px] w-full items-center justify-between px-4 py-2.5 text-[length:var(--u5-fs-md)] font-medium text-[var(--u5-blue)] active:bg-[var(--u5-hover)]"
-          >
-            <span>{tr("查看 90 天日志")}</span>
-            <ChevronRight size={15} />
-          </button>
         </section>
       ) : (
         <section className="u5-m-card flex flex-col gap-3 p-4 md:border md:border-[var(--u5-hairline)] md:shadow-none lg:col-span-5">
           <div className="flex min-h-7 flex-wrap items-center justify-between gap-2 text-[length:var(--u5-fs-md)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{tr("诊断与终端档案")}</span>
+            <span className="font-semibold text-[var(--u5-ink)]">{tr("主机信息")}</span>
           </div>
-
-          <ConnectivityDiagnoser key={client.mac || client.id} mac={client.mac} embedded />
 
           <div className="flex flex-1 flex-col border-t border-[var(--u5-hairline)] pt-1 text-[length:var(--u5-fs-base)] lg:text-[length:var(--u5-fs-sm)]">
             <div className="divide-y divide-[var(--u5-hairline)]">
               {[
-                [tr("IP 地址"), client.ip || "-"],
-                [tr("MAC 地址"), client.mac || "-"],
                 [tr("主机名"), client.localDns || client.hostname || "-"],
-                [tr("接入节点"), client.uplinkLabel || tr("主路由")],
-                [
-                  tr("频段 / 信号"),
-                  client.band === "wired"
-                    ? bandLabel
-                    : `${client.ssid || bandLabel}${
-                        typeof client.signalDbm === "number" && client.signalDbm < 0 ? ` (${client.signalDbm} dBm)` : ""
-                      }`,
-                ],
                 ...(client.experiencePct != null ? [[tr("接入质量"), `${client.experiencePct}%`]] : []),
                 [tr("设备型号"), client.model || client.name || "-"],
+                [tr("当前状态"), client.online ? tr("在线") : tr("离线")],
               ].map(([k, v]) => (
                 <div key={k} className="flex min-h-[40px] items-center justify-between gap-3 lg:min-h-[36px]">
                   <span className="shrink-0 text-[var(--u5-ink-2)]">{k}</span>
                   <span
-                    className={`u5-mono truncate text-right ${
+                    className={`u5-mono truncate text-right font-medium ${
                       k === tr("接入质量")
-                        ? "font-medium text-[var(--u5-ok)]"
-                        : k === tr("频段 / 信号") && client.band !== "wired" && typeof client.signalDbm === "number" && client.signalDbm < 0
-                          ? `font-medium ${wifiSignalTextClass(client.signalDbm)}`
-                          : "text-[var(--u5-ink)]"
+                        ? "text-[var(--u5-ok)]"
+                        : "text-[var(--u5-ink)]"
                     }`}
                     title={v}
                   >
@@ -337,15 +321,6 @@ function ClientGovernanceSection({
                   </span>
                 </div>
               ))}
-            </div>
-            <div className="mt-auto flex items-center border-t border-[var(--u5-hairline)] pt-2">
-              <button
-                type="button"
-                onClick={onOpenTimeline}
-                className="min-h-9 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline"
-              >
-                {tr("查看 90 天日志 →")}
-              </button>
             </div>
           </div>
         </section>
@@ -358,9 +333,6 @@ export function ClientDetailView({
   client,
   snap,
   compact,
-  editingAlias,
-  aliasFormSlot,
-  detailPolicySlot,
   modalTab,
   tpWindow,
   seriesWindow = tpWindow,
@@ -370,10 +342,7 @@ export function ClientDetailView({
   winUpGb,
   recentLogs,
   recentDomains,
-  onStartEditAlias,
   onCloseClient,
-  onToggleFixedIp,
-  onOpenPolicy,
   onOpenFlows,
   onOpenTimeline,
   onModalTabChange,
@@ -381,18 +350,6 @@ export function ClientDetailView({
 }: ClientDetailViewProps) {
   const bandLabel = formatBandLabel(client);
   const policyLabel = formatPolicyLabel(client.policy);
-
-  const nameButton = (
-    <button
-      type="button"
-      onClick={onStartEditAlias}
-      className="group inline-flex max-w-full min-w-0 items-center gap-1.5 text-left text-[length:var(--u5-fs-lg)] font-semibold tracking-[-0.015em] text-[var(--u5-ink)] hover:text-[var(--u5-blue)]"
-      title={tr("点击修改设备备注名")}
-    >
-      <span className="truncate">{client.alias || client.name}</span>
-      <Pencil size={13} className="shrink-0 text-[var(--u5-ink-3)] opacity-60 group-hover:opacity-100" />
-    </button>
-  );
 
   const pts = activeSeries?.points ?? [];
   const hasPersisted = pts.length > 0;
@@ -409,17 +366,10 @@ export function ClientDetailView({
         {compact ? (
           <ClientDetailMobileShell
             client={client}
-            snap={snap}
             bandLabel={bandLabel}
-            editingAlias={editingAlias}
-            aliasFormSlot={aliasFormSlot}
-            nameButton={nameButton}
             modalTab={modalTab}
             tpWindow={tpWindow}
-            onStartEditAlias={onStartEditAlias}
             onCloseClient={onCloseClient}
-            onToggleFixedIp={onToggleFixedIp}
-            onOpenPolicy={onOpenPolicy}
             onOpenFlows={onOpenFlows}
             onOpenTimeline={onOpenTimeline}
             onModalTabChange={onModalTabChange}
@@ -428,11 +378,7 @@ export function ClientDetailView({
         ) : (
           <ClientDetailDesktopShell
             client={client}
-            snap={snap}
             bandLabel={bandLabel}
-            editingAlias={editingAlias}
-            aliasFormSlot={aliasFormSlot}
-            nameButton={nameButton}
             modalTab={modalTab}
             tpWindow={tpWindow}
             onCloseClient={onCloseClient}
@@ -505,24 +451,13 @@ export function ClientDetailView({
             />
           </div>
 
-          <ClientGovernanceSection
+          <ClientProfileSection
             client={client}
             bandLabel={bandLabel}
             policyLabel={policyLabel}
             compact={compact}
-            detailPolicySlot={detailPolicySlot}
-            onToggleFixedIp={onToggleFixedIp}
             onOpenTimeline={() => onModalTabChange("timeline")}
           />
-
-          {client.mac && (
-            <HostServicesCard
-              hostKind="device"
-              mac={client.mac}
-              defaultIp={client.ip}
-              compact={compact}
-            />
-          )}
         </div>
       )}
     </div>

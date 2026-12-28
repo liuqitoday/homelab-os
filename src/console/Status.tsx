@@ -143,14 +143,16 @@ export function AccessPoint({ live }: { live?: Live }) {
     </section>
   );
 }
-export function Network({ live }: { live?: Live }) {
+export function Network({ live, onSpeed }: { live?: Live; onSpeed?: () => void }) {
   return (
     <section className="u5-m-card">
       <header>
         <h2>{tr("接口速率")}</h2>
-        <a href="#speed" className="u5-btn u5-btn-secondary">
-          {tr("测速")}
-        </a>
+        {onSpeed ? (
+          <button type="button" className="u5-btn u5-btn-secondary" onClick={onSpeed}>{tr("测速")}</button>
+        ) : (
+          <a href="#speed" className="u5-btn u5-btn-secondary">{tr("测速")}</a>
+        )}
       </header>
       {(
         [

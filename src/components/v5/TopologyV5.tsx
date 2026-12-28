@@ -5,7 +5,6 @@ import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
-import { HomeFloorplan } from "../HomeFloorplan";
 import { UniFiFlowTopology, type TopologyGroupBy } from "../UniFiFlowTopology";
 import { CapsuleSeg, UniFiCheckbox } from "./UniFiPrimitives";
 
@@ -25,8 +24,8 @@ const selectTopologySlice = (s: TelemetryState) => ({
 
 interface TopologyV5Props {
   snap?: NetworkSnapshot;
-  subTab: TopologySubTab;
-  onSubTabChange: (tab: TopologySubTab) => void;
+  subTab?: TopologySubTab;
+  onSubTabChange?: (tab: TopologySubTab) => void;
   onSelectClient: (id: string) => void;
 }
 
@@ -43,7 +42,7 @@ function isApInfra(c: ClientDevice): boolean {
  *   live flowing throughput particles, auto-fit viewport, default hand-pan + trackpad pinch zoom.
  * - Pairs with the 6.0 UniFi 11 left filter sidebar (grouping toggle, band scope, dual Online/Offline checkboxes, search).
  */
-export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectClient }: TopologyV5Props) {
+export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) {
   const storeSlice = useTelemetrySlice(selectTopologySlice, shallowEqual);
   const snap = useMemo<NetworkSnapshot>(
     () => snapProp ?? { ...BASE_SNAP, ...storeSlice },
@@ -104,34 +103,20 @@ export function TopologyV5({ snap: snapProp, subTab, onSubTabChange, onSelectCli
   }, [snap, selectedApId]);
 
   return (
-    <div className={`flex flex-col ${subTab === "flow" && !compact ? "min-h-0 flex-1 overflow-hidden" : ""}`}>
-      {/* Mobile Mode & Grouping Strip */}
-      <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2 md:hidden">
+    <div className={`flex flex-col ${!compact ? "min-h-0 flex-1 overflow-hidden" : ""}`}>
+      {/* Mobile Grouping Strip */}
+      <div className="flex items-center justify-end gap-2 px-4 pt-3 pb-2 md:hidden">
         <CapsuleSeg
-          value={subTab}
-          onChange={onSubTabChange}
+          value={groupBy}
+          onChange={setGroupBy}
           options={[
-            { id: "flow", label: tr("拓扑图") },
-            { id: "floorplan", label: tr("户型图") },
+            { id: "type", label: tr("按类型") },
+            { id: "link", label: tr("按链路") },
           ]}
         />
-        {subTab === "flow" && (
-          <CapsuleSeg
-            value={groupBy}
-            onChange={setGroupBy}
-            options={[
-              { id: "type", label: tr("按类型") },
-              { id: "link", label: tr("按链路") },
-            ]}
-          />
-        )}
       </div>
 
-      {subTab === "floorplan" ? (
-        <div className="mx-auto w-full max-w-[1440px]">
-          <HomeFloorplan snap={snap} onSelectClient={onSelectClient} />
-        </div>
-      ) : !compact ? (
+      {!compact ? (
         /* ===================== DESKTOP: 6.0 LEFT SIDEBAR + REAL 3.0/4.0 UNIFI FLOW TOPOLOGY ===================== */
         <div className="flex min-h-0 flex-1 overflow-hidden bg-[var(--u5-canvas)]">
           {/* Left Pure-White Filter Sidebar */}

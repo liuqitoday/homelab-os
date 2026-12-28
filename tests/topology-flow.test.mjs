@@ -51,15 +51,16 @@ test("latency summary leaves lost packets out of the averages", () => {
   assert.deepEqual(stats.summarizeLatency([]), { received: 0, lossPct: 0, min: 0, avg: 0, max: 0 });
 });
 
-test("the latency test and the topology controls stay reachable from the interface", () => {
-  for (const shell of ["Desktop", "Mobile"]) assert.match(read(`src/features/clients/ClientDetail${shell}Shell.tsx`), /<LatencyTestButton/);
+test("the read-only client detail keeps topology controls and omits latency actions", () => {
+  for (const shell of ["Desktop", "Mobile"]) {
+    assert.doesNotMatch(read(`src/features/clients/ClientDetail${shell}Shell.tsx`), /<LatencyTestButton/);
+  }
   assert.match(read("src/components/UniFiFlowTopology.tsx"), /<TopologyControls[^>]*onOrientationChange=\{setOrientation\}/);
 });
 
-test("wake-on-LAN is offered only for wired devices, once", () => {
+test("client details never mount device control or wake-on-LAN actions", () => {
   for (const shell of ["Desktop", "Mobile"]) assert.doesNotMatch(read(`src/features/clients/ClientDetail${shell}Shell.tsx`), /唤醒/);
-  assert.match(read("src/components/control/DevicePauseControls.tsx"), /\{wired && \([\s\S]*网络唤醒/);
-  assert.match(read("src/features/clients/ClientDetailView.tsx"), /wired=\{client\.band === "wired"\}/);
+  assert.doesNotMatch(read("src/features/clients/ClientDetailView.tsx"), /DevicePauseControls|ConnectivityDiagnoser|网络唤醒/);
 });
 
 test("folded access points survive a reload and bad saved data falls back to the defaults", () => {

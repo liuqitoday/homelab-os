@@ -133,11 +133,13 @@ func rules(text string) []Rule {
 }
 
 type Health struct {
-	Load        *float64 `json:"load"`
-	Memory      *float64 `json:"memory"`
-	Temperature *float64 `json:"temperature"`
-	CPU         *float64 `json:"cpu"`
-	total, idle uint64
+	Load          *float64 `json:"load"`
+	Memory        *float64 `json:"memory"`
+	Temperature   *float64 `json:"temperature"`
+	CPU           *float64 `json:"cpu"`
+	MemUsedBytes  *uint64  `json:"-"`
+	MemTotalBytes *uint64  `json:"-"`
+	total, idle   uint64
 }
 
 func health(text string, old *Health) *Health {
@@ -174,6 +176,10 @@ func health(text string, old *Health) *Health {
 				avail = v
 				m := (total - avail) * 100 / total
 				h.Memory = &m
+				used := uint64((total - avail) * 1024)
+				all := uint64(total * 1024)
+				h.MemUsedBytes = &used
+				h.MemTotalBytes = &all
 			}
 		case "cpu":
 			if len(f) < 9 {

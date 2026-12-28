@@ -55,13 +55,14 @@ const MODE_LABELS: Record<MihomoMode, { name: string; desc: string; risk?: strin
   rule: { name: tr("智能分流"), desc: tr("按规则自动分流") },
   global: { name: tr("全局代理"), desc: tr("全部外网走代理"), risk: tr("可能影响国内站点速度") },
   direct: { name: tr("全部直连"), desc: tr("全部直连出站"), risk: tr("将中断海外代理服务") },
+  unknown: { name: tr("模式未知"), desc: tr("尚未读取到当前代理模式") },
 };
 
 /** Safe Proxy Mode Selector (Prevents Accidental 1-Tap Switch to Global / Direct!) */
 export function SafeModePicker({ mode, onConfirmMode, compact = false }: { mode: MihomoMode; onConfirmMode: (next: MihomoMode) => void; compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<MihomoMode | null>(null);
-  const currentLabel = MODE_LABELS[mode]?.name ?? tr("智能分流");
+  const currentLabel = MODE_LABELS[mode]?.name ?? tr("模式未知");
 
   return (
     <>

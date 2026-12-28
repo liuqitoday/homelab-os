@@ -1,5 +1,4 @@
 import { tr } from "../../i18n/index.ts";
-import React from "react";
 import {
   IconChevronDown as ChevronDown,
   IconHistory as History,
@@ -11,7 +10,6 @@ import type { SpeedMode } from "./useSpeedTestRunner";
 
 export interface SpeedHistoryRow {
   item: LiveSpeedHistoryItem;
-  deleteControl: React.ReactNode;
 }
 
 const sanitizeTarget = (target?: string | null) => (target ? target.replace(/\s*\u00b7\s*/g, " / ") : "");
@@ -37,7 +35,6 @@ export function SpeedHistorySection({
   latestSummary,
   historyFilter,
   onFilterChange,
-  deleteError,
   reload,
   compact,
   rows,
@@ -59,7 +56,6 @@ export function SpeedHistorySection({
   latestSummary?: LiveSpeedHistoryItem | null;
   historyFilter: "all" | SpeedMode;
   onFilterChange: (next: "all" | SpeedMode) => void;
-  deleteError: boolean;
   reload: () => Promise<void>;
   compact: boolean;
   rows: SpeedHistoryRow[];
@@ -138,12 +134,6 @@ export function SpeedHistorySection({
             <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("{0} 条记录", filteredCount)}</span>
           </div>
 
-          {deleteError && (
-            <p role="alert" className="text-[length:var(--u5-fs-sm)] text-[var(--u5-bad)]">
-              {tr("删除失败，请重试")}
-            </p>
-          )}
-
           {error && !loading ? (
             <div className="py-6 text-center">
               <button type="button" onClick={() => void reload()} className="min-h-10 text-[length:var(--u5-fs-base)] text-[var(--u5-blue)]">
@@ -157,7 +147,7 @@ export function SpeedHistorySection({
               ) : rows.length === 0 ? (
                 <div className="py-8 text-center text-[length:var(--u5-fs-base)] text-[var(--u5-ink-3)]">{tr("暂无测速记录")}</div>
               ) : (
-                rows.map(({ item, deleteControl }) => {
+                rows.map(({ item }) => {
                   const target = sanitizeTarget(item.target);
                   return (
                     <div
@@ -192,7 +182,6 @@ export function SpeedHistorySection({
                           ↓ {item.downMbps.toFixed(item.downMbps >= 100 ? 0 : 1)} M
                         </span>
                       </div>
-                      {deleteControl}
                     </div>
                   );
                 })
@@ -211,13 +200,12 @@ export function SpeedHistorySection({
             <div className="overflow-x-auto">
               <table className="u5-table u5-speed-table w-full table-fixed">
                 <colgroup>
-                  <col style={{ width: "17%" }} />
-                  <col style={{ width: "8%" }} />
-                  <col style={{ width: "24%" }} />
-                  <col style={{ width: "14%" }} />
+                  <col style={{ width: "18%" }} />
+                  <col style={{ width: "9%" }} />
+                  <col style={{ width: "27%" }} />
                   <col style={{ width: "15%" }} />
                   <col style={{ width: "15%" }} />
-                  <col style={{ width: "7%" }} />
+                  <col style={{ width: "16%" }} />
                 </colgroup>
                 <thead>
                   <tr>
@@ -227,24 +215,23 @@ export function SpeedHistorySection({
                     <th className="text-right">{tr("上传")}</th>
                     <th className="text-right">{tr("下载")}</th>
                     <th className="text-right">{tr("延迟 / 抖动")}</th>
-                    <th className="text-right">{tr("操作")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-[var(--u5-ink-3)]">
+                      <td colSpan={6} className="py-8 text-center text-[var(--u5-ink-3)]">
                         {tr("正在读取测速历史…")}
                       </td>
                     </tr>
                   ) : rows.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-[var(--u5-ink-3)]">
+                      <td colSpan={6} className="py-8 text-center text-[var(--u5-ink-3)]">
                         {tr("暂无测速记录")}
                       </td>
                     </tr>
                   ) : (
-                    rows.map(({ item, deleteControl }) => {
+                    rows.map(({ item }) => {
                       const target = sanitizeTarget(item.target);
                       return (
                         <tr key={item.id} onClick={() => onSelectShare(item)} className="cursor-pointer">
@@ -269,7 +256,6 @@ export function SpeedHistorySection({
                             {item.latencyMs.toFixed(1)} ms
                             {item.jitterMs != null ? ` / ${item.jitterMs.toFixed(1)} ms` : ""}
                           </td>
-                          <td className="text-right">{deleteControl}</td>
                         </tr>
                       );
                     })

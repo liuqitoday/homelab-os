@@ -116,7 +116,8 @@ export function HardwarePortsSection({
           <div className="grid min-h-[84px] w-full grid-cols-6 items-center gap-1.5 lg:hidden" role="group" aria-label={tr("背面 6 口 2.5G 物理网口")}>
             {ports.map((p) => {
               const isSelected = activePort?.id === p.id;
-              const up = p.status !== "down";
+              const up = p.status.startsWith("up");
+              const unknown = p.status === "unknown";
               return (
                 <button
                   key={p.id}
@@ -140,7 +141,7 @@ export function HardwarePortsSection({
                       up ? "text-[var(--u5-ink)]" : "text-[var(--u5-ink-3)]"
                     }`}
                   >
-                    {p.status === "up-2.5g" ? "2.5G" : p.status === "up-1g" ? "1G" : tr("未连接##网口")}
+                    {p.status === "up-2.5g" ? "2.5G" : p.status === "up-1g" ? "1G" : unknown ? tr("未知##网口") : tr("未连接##网口")}
                   </span>
                 </button>
               );
@@ -158,7 +159,7 @@ export function HardwarePortsSection({
               <div className="flex w-full items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] bg-[var(--u5-subtle)]">
-                    <PortSocketSvg up={activePort.status !== "down"} speedMbps={activePort.speedMbps} selected={true} />
+                    <PortSocketSvg up={activePort.status.startsWith("up")} speedMbps={activePort.speedMbps} selected={true} />
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
@@ -167,10 +168,16 @@ export function HardwarePortsSection({
                     </div>
                     <div
                       className={`u5-mono text-[length:var(--u5-fs-sm)] font-medium ${
-                        activePort.status !== "down" ? "text-[var(--u5-ink-2)]" : "text-[var(--u5-ink-3)]"
+                        activePort.status.startsWith("up") ? "text-[var(--u5-ink-2)]" : "text-[var(--u5-ink-3)]"
                       }`}
                     >
-                      {activePort.status === "up-2.5g" ? "2.5 GbE" : activePort.status === "up-1g" ? "GbE" : tr("未连接")}
+                      {activePort.status === "up-2.5g"
+                        ? "2.5 GbE"
+                        : activePort.status === "up-1g"
+                          ? "GbE"
+                          : activePort.status === "unknown"
+                            ? tr("未知")
+                            : tr("未连接")}
                     </div>
                   </div>
                 </div>
@@ -198,8 +205,8 @@ export function HardwarePortsSection({
                 </span>
                 <span className="u5-mono flex items-center gap-3 text-[length:var(--u5-fs-sm)]">
                   <PortRates port={activePort} />
-                  <span className={activePort.crcErrors > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink-3)]"}>
-                    CRC {activePort.crcErrors}
+                  <span className={(activePort.crcErrors ?? 0) > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink-3)]"}>
+                    CRC {activePort.crcErrors ?? "—"}
                   </span>
                 </span>
               </div>
@@ -321,6 +328,8 @@ export function PortLinkTableSection({
                     <span className="font-medium text-[var(--u5-ink)]">2.5G Full</span>
                   ) : p.status === "up-1g" ? (
                     <span className="text-[var(--u5-ink)]">1G Full</span>
+                  ) : p.status === "unknown" ? (
+                    <span className="text-[var(--u5-ink-3)]">{tr("未知")}</span>
                   ) : (
                     <span className="text-[var(--u5-ink-3)]">{tr("未连接")}</span>
                   )}
@@ -330,10 +339,10 @@ export function PortLinkTableSection({
                 </td>
                 <td
                   className={`u5-mono text-right ${
-                    p.crcErrors > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink-3)]"
+                    (p.crcErrors ?? 0) > 0 ? "text-[var(--u5-warn)]" : "text-[var(--u5-ink-3)]"
                   }`}
                 >
-                  {p.crcErrors}
+                  {p.crcErrors ?? "—"}
                 </td>
               </tr>
             ))}

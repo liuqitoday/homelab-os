@@ -1,4 +1,5 @@
 // Carrier SVG brand badges
+import chinaTelecomLogo from "../assets/china-telecom.svg";
 
 export type IspCarrierId = "telecom" | "unicom" | "mobile" | "other";
 
@@ -15,7 +16,7 @@ export function IspCarrierLogo({
         alt=""
         width={size}
         height={size}
-        src="/china-telecom.svg"
+        src={chinaTelecomLogo}
         className="shrink-0"
       />
     );

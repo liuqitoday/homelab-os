@@ -125,7 +125,8 @@ test("control writes stay isolated inside control components and diagnostics sta
     if (!/\.tsx?$/.test(file) || file.startsWith("control")) continue;
     assert.doesNotMatch(readFileSync(new URL(file, dir), "utf8"), writes, file);
   }
-  assert.match(read("src/App.tsx"), /(<\/header>|<UniFiShell)[\s\S]*?<ControlStatusBar/);
+  assert.doesNotMatch(read("src/App.tsx"), /ControlStatusBar/);
+  assert.doesNotMatch(read("src/App.tsx"), /sendLive(?:Control|Device|Sqm|PortForward|DnsRewrite|WanReconnect|Reboot)/);
 });
 
 test("new control surfaces follow the 5.0 interface rules", () => {

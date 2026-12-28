@@ -4,6 +4,10 @@
   --pad: 16px;
   min-height: 100dvh;
 }
+.hc.hc-panel {
+  min-height: 0;
+  align-content: start;
+}
 .hc main,
 .hc-top > div {
   max-width: 1360px;
@@ -417,7 +421,7 @@
 @media (min-width: 768px) {
   /* The upstream desktop shell scrolls in a nested pane. The console uses
      document scrolling on both layouts so back/forward keeps working. */
-  html:has(.hc), body:has(.hc), #root:has(> .hc) {
+  html:has(#root > .hc), body:has(#root > .hc), #root:has(> .hc) {
     height:auto;
     overflow:visible;
   }

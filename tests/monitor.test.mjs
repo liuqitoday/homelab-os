@@ -63,6 +63,20 @@ test('normal telemetry tails extend a long series once, clear on reset and cap t
   assert.deepEqual(mergeRates(merged,[]),[]);
   assert.deepEqual(mergeRates(merged,[{at:3000000,up:0,down:0}]),[{at:3000000,up:0,down:0}]);
 });
+test('rate merge and window preserve null gaps and align tails by the first real sample', () => {
+  const p0={at:0,up:10,down:20};
+  const p2={at:4000,up:30,down:40};
+  const p3={at:6000,up:50,down:60};
+  const p4={at:8000,up:70,down:80};
+  const previous=[p0,null,p2,p3];
+  const merged=mergeRates(previous,[null,p2,p3,p4]);
+  assert.deepEqual(merged,[p0,null,p2,p3,p4]);
+  assert.equal(mergeRates(previous,[null,p2,p3]),previous);
+  assert.deepEqual(mergeRates(previous,[null,null]),[null,null]);
+  const window=rateWindow(previous,p3.at,30);
+  assert.deepEqual(window.points.map(p=>[p.at,p.x]),[[0,20],[4000,26],[6000,29]]);
+  assert.equal(window.latest.at,6000);
+});
 test('group, global and error feedback stay scoped to the requested delay test', () => {
   const self = {group:'🇺🇸 US-Own',status:'running'};
   const scopes = [undefined,'🚀 Proxy','🇺🇸 US-Own','Apple'];
@@ -146,7 +160,7 @@ test('gateway flows survive offline compact updates and cannot be closed', () =>
   assert.deepEqual([s.flows[0],{id:'gw:legacy'},{id:'a',controllable:false},{id:'b',source:'gateway'},{id:'c'}].filter(canCloseFlow),[{id:'c'}]);
 });
 
-test('wanOnline requires strict boolean true and flow rate avoids bogus spikes after missing bytes', () => {
+test('wanOnline keeps measured booleans, leaves invalid observations unknown, and avoids bogus flow spikes', () => {
   const s1 = mergeLiveTelemetry(createLiveBaseSnapshot(), {
     timestamp: 10_000,
     system: { wanOnline: /** @type {any} */ ("false"), wanIp: "203.0.113.10" },
@@ -159,8 +173,19 @@ test('wanOnline requires strict boolean true and flow rate avoids bogus spikes a
       flows: [{ id: "f1", sourceIp: "192.0.2.5", host: "example.com", port: 443, network: "TCP", egress: "PROXY", isProxy: true, downloadMb: 10, uploadMb: 2 }],
     },
   }, true);
-  assert.equal(s1.wanOnline, false, 'string "false" must never evaluate as online');
+  assert.equal(s1.wanOnline, undefined, 'a non-boolean observation must stay unknown');
+  assert.equal(s1.router.publicState, "—");
   assert.equal(s1.router.wanIp, "203.0.113.10", "a line that is down keeps showing the address it holds");
+  const measuredOffline = mergeLiveTelemetry(createLiveBaseSnapshot(), {
+    timestamp: 10_000,
+    system: { wanOnline: false },
+    ports: [],
+    clients: [],
+    docker: [],
+    disks: [],
+  }, true);
+  assert.equal(measuredOffline.wanOnline, false);
+  assert.equal(measuredOffline.router.publicState, "WAN 未拨号");
   assert.equal(mergeLiveTelemetry(s1, { system: { wanOnline: true, wanLatencyMs: 5.2, wanHopMs: 3.2 }, ports: [], clients: [], docker: [], disks: [] }).router.carrierHopMs, 3.2);
 
   // Sample 2 has missing/non-finite bytes -> must output 0 and NOT poison baseline with 0

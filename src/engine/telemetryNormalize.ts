@@ -10,6 +10,7 @@ export {
   canCloseFlow,
   createLiveBaseSnapshot,
   dataVolumes,
+  hasDockerObservation,
   type LiveTelemetryPayload,
 } from "./normalize/baseSnapshot.ts";
 

@@ -79,13 +79,13 @@ test("cold dashboard reads the current radio sample without refreshing the AP or
 test("phone pages render unified 5-icon Liquid Glass dock across all routes", async () => {
   const { UniFiShell } = await component("v5/UniFiShell");
   const snap = createLiveBaseSnapshot();
-  for (const activeModule of ["overview","clients","proxy","topology","console","speed","hardware","policy","docker","drive","settings"]) {
+  for (const activeModule of ["overview","clients","proxy","topology","console","speed","docker"]) {
     const html = render(UniFiShell, {
       snap, activeModule, tabs: [{ id: "main", label: "页面标题" }], activeTab: "main", children: "正文",
     });
     assert.doesNotMatch(html, /<header|u5-m-glass/);
     assert.match(html, /<main aria-label="页面标题"[^>]*safe-area-inset-top[^>]*safe-area-inset-bottom[^>]*>正文<\/main>/);
-    assert.match(html, /aria-label="底部主导航".*aria-label="概览".*aria-label="网关设备".*aria-label="网络终端".*aria-label="代理洞察".*aria-label="控制台"/s);
+    assert.match(html, /aria-label="底部主导航".*aria-label="概览".*aria-label="拓扑".*aria-label="网络终端".*aria-label="代理洞察".*aria-label="控制台"/s);
     assert.equal(html.match(/class="u5-m-dock-btn[^"]*"/g)?.length, 5);
     assert.equal(html.match(/class="u5-m-dock-btn on"/g)?.length, 1);
   }
@@ -93,7 +93,8 @@ test("phone pages render unified 5-icon Liquid Glass dock across all routes", as
   const hub = render(MobileConsoleV6, { snap, unreadAlarms: 0 });
   assert.match(hub, /u5-glass-btn/);
   assert.match(hub, />控制台</);
-  assert.match(hub, /硬件与网口/);
+  assert.match(hub, /即时测速.*网络拓扑.*在线终端.*容器服务.*时光机/s);
+  assert.doesNotMatch(hub, /硬件与网口|设备管控|文件浏览|网关设置/);
   const app = read("src/App.tsx");
   const router = read("src/hooks/useRouter.ts");
   assert.doesNotMatch(app, /mobilePush|onMobileBack/);
@@ -172,7 +173,7 @@ test("all three idle speed tests render Speedtest GO hero and collapsed speed hi
   assert.doesNotMatch(history, /China Telecom/);
   const source = read("src/components/v5/SpeedV5.tsx").split("export function SpeedHistory")[1];
   assert.doesNotMatch(source, /stopTest|resetMeasurements|setMode|onSubTabChange/);
-  assert.match(source, /if \(!armed\).*return;.*deleteSpeedHistory\(item.id\)/s);
+  assert.doesNotMatch(source, /deleteSpeedHistory|setArmed|确认删除/);
   assert.match(source, /filteredHistory\.map|visibleHistory\.map/);
 
   const { buildSpeedShareMeta } = await component("v5/SpeedShareCard");
@@ -591,37 +592,21 @@ test("UI01 mobile alias edit uses a complete row and one focus ring", async () =
   assert.match(read("src/styles/foundation.css"), /\.u5-input:focus-visible \{ outline: none; \}/);
 });
 
-test("UI02 both editors preserve the draft until a confirmed, non-duplicate save", async () => {
-  const form = v5("AliasForm");
-  assert.match(form, /if \(saving.current\) return;.*await keepPageFor\(save\(draft.trim\(\)\)\).*if \(ok\) close\(\);.*else setFailed\(true\)/s);
-  assert.match(form, /role="alert".*重试/);
-  assert.match(v5("ClientsV5"), /<AliasForm key=\{activeClient.id\}/);
-  assert.match(read("src/components/gateway/BluetoothPanel.tsx"), /<AliasForm.*res.ok && .*ok === true/s);
-  const { sendLiveClientAlias } = await import("../src/engine/liveAdapter.ts");
-  const previous = globalThis.fetch;
-  try {
-    for (const [status, accepted, expected] of [[500,true,false],[200,false,false],[200,true,true]]) {
-      globalThis.fetch = async () => Response.json({ ok: accepted }, {status});
-      assert.equal(await sendLiveClientAlias("02:00:00:00:00:01", "新名"), expected);
-    }
-  } finally { globalThis.fetch = previous; }
+test("UI02 read-only clients do not mount alias or Bluetooth editors", async () => {
+  assert.doesNotMatch(v5("ClientsV5"), /AliasForm|BluetoothPanel|onUpdateAlias|onToggleFixedIp/);
+  assert.doesNotMatch(read("src/App.tsx"), /sendLiveClientAlias|sendLiveStaticDhcp|AliasForm|BluetoothPanel/);
+  const { allowedConsoleMethod } = await vite.ssrLoadModule("/src/lib/appBase.ts");
+  assert.equal(allowedConsoleMethod("/api/v1/clients/alias", "POST"), false);
+  assert.equal(allowedConsoleMethod("/api/v1/dhcp/static", "POST"), false);
 });
 
-test("UI03 Docker list, detail and action share the management lock and server confirmation", async () => {
-  const { dockerProtection } = await vite.ssrLoadModule("/src/components/tools/toolsApi.ts");
-  assert.equal(dockerProtection("caddy-tls"), "locked");
-  for (const name of ["home-assistant", "go2rtc"]) assert.equal(dockerProtection(name), "guarded");
+test("UI03 Docker views are read-only and never mount lifecycle actions", () => {
   const src =
     read("src/features/docker/DockerView.tsx") +
     read("src/features/docker/DockerContainerList.tsx") +
     read("src/features/docker/DockerContainerDetail.tsx");
-  for (const key of ["active","c"]) {
-    assert.ok(src.includes("disabled={busy || locked(" + key + ")}"));
-    assert.ok(src.includes("locked(" + key + ") && !canStart(" + key + ")"));
-  }
-  assert.match(src, /act !== "start" \|\| !canStart\(c\)/);
-  assert.match(src, /onDockerAction\(c.id, act, token\).*guard.press/s);
-  assert.match(read("src/App.tsx"), /sendLiveDockerAction\(id, action, token\)/);
+  assert.doesNotMatch(src, /onDockerAction|useGuardedAction|guard\.press|确认启动|确认停止|确认重启/);
+  assert.doesNotMatch(read("src/App.tsx"), /sendLiveDockerAction|onDockerAction/);
 });
 
 test("UI04 gateway maintenance is isolated from exports and armed operations expire", () => {
@@ -672,22 +657,22 @@ test("UI08 compact client detail uses UniFi glass header, summary card and quick
   const snap = phoneData();
   for (const online of [true,false]) {
     snap.clients[0].online = online;
-    const html = render(ClientsV5,{snap,live:true,subTab:"list",selectedClientId:"test",onOpenFlows() {}});
+    const html = render(ClientsV5,{snap,live:true,subTab:"list",selectedClientId:"test",onCloseClient() {},onOpenFlows() {}});
     const header = html.split('role="tablist"')[0];
     assert.match(header,/aria-label="返回终端列表".*aria-label="查看连接流".*手机测试.*AP-test.*192\.0\.2\.88.*02:00:00:00:00:01.*-42 dBm/s);
     assert.doesNotMatch(header,/返回在线设备/);
-    assert.match(header,/测试延迟.*改名.*固定 IP.*限速/s);
-    assert.doesNotMatch(header,/唤醒/);
+    assert.doesNotMatch(header,/测试延迟|改名|限速|暂停上网|唤醒/);
     assert.ok(html.includes("02:00:00:00:00:01"));
   }
 });
 
 test("UI09 terminal and detail navigation use UniFi glass header and OutlineSeg without horizontal overflow", async () => {
   const { ClientsV5 } = await component("v5/ClientsV5");
-  const html = render(ClientsV5,{snap:phoneData(),live:true,subTab:"list"});
-  assert.match(html,/u5-glass-pill.*aria-label="蓝牙终端".*aria-label="时光机"/s);
+  const html = render(ClientsV5,{snap:phoneData(),live:true,subTab:"list",onOpenTimeline() {}});
+  assert.match(html,/aria-label="时光机"/);
+  assert.doesNotMatch(html,/蓝牙终端/);
   assert.match(html,/u5-seg-outline/);
-  const detail = render(ClientsV5,{snap:phoneData(),live:true,subTab:"list",selectedClientId:"test"});
+  const detail = render(ClientsV5,{snap:phoneData(),live:true,subTab:"list",selectedClientId:"test",onCloseClient() {}});
   const tabs = detail.split('aria-label="设备详情与日志切换"')[1].split('</div>')[0];
   assert.match(tabs,/u5-seg-outline/);
   assert.deepEqual([...tabs.matchAll(/role="tab"[^>]*>(?:<span>)?([^<]+)/g)].map(m=>m[1]),
@@ -719,10 +704,9 @@ test("UI12 tablet canvas fits the branch bounds while explicit zoom survives tel
   for (const width of [536,586]) for (const tree of [930,1220]) {
     assert.ok(fitTree(width,880,tree,700,true)*tree <= width-24);
   }
-  assert.match(v5("TopologyV5"), /md:hidden.*拓扑图.*户型图/s);
+  assert.doesNotMatch(v5("TopologyV5"), /户型图|HomeFloorplan/);
   const src = read("src/components/UniFiFlowTopology.tsx");
   assert.match(src,/right \+ 135.*!narrow && !anchor.current.*last === size \|\| userPositioned.current/s);
-  assert.match(read("src/components/HomeFloorplan.tsx"), /弱信号设备.*shrink-0 whitespace-nowrap/s);
 });
 
 test("UI13 radio rows expose device icon, live signal and both rates before expanding without mobile subtext clutter", async () => {
@@ -768,9 +752,10 @@ test("UI17 mobile entry folds visible groups and leaves internal groups hidden",
   assert.ok(!html.includes("US-Own"));
   const toggles = [...html.matchAll(/<button[^>]*aria-expanded="(true|false)"[^>]*>(.*?)<\/button>/gs)]
     .map(([,open,label]) => [open,label.replace(/<[^>]+>/g,"")]);
-  for (const name of ["Proxy","Media","更多操作"]) {
+  for (const name of ["Proxy","Media"]) {
     assert.equal(toggles.find(([,label]) => label.includes(name))?.[0],"false",name);
   }
+  assert.doesNotMatch(html, /更多操作|全部测延迟|规则集更新|Autopilot/);
   assert.doesNotMatch(html, /aria-expanded="true"/);
   assert.match(read("src/features/proxy/ProxyPolicyTab.tsx"), /defaultExpanded.*openGroups\[g\.id\].*Boolean\(policyQuery\.trim\(\)\)/s);
 });
@@ -798,9 +783,10 @@ test("UI19 flow targets disambiguate IPv6 and keep domain endings and full title
 
 test("UI20 container details keep short equal tabs and wrap long identity fields", () => {
   const src = read("src/features/docker/DockerContainerDetail.tsx");
-  assert.match(src, /<CapsuleSeg.*max-sm:\[&>button\]:flex-1.*趋势.*配置.*日志.*路由/s);
+  assert.doesNotMatch(src, /<CapsuleSeg|趋势|日志|路由|onAction|onDockerAction/);
   assert.match(src, /whitespace-normal \[overflow-wrap:anywhere\].*active.image/s);
   assert.match(src, /\[overflow-wrap:anywhere\].*active.role/s);
+  assert.match(src, /active\.volumes\.map/);
 });
 
 test("UI21 storage retains both the path leaf and the full path and allows directory wrapping", () => {
@@ -869,9 +855,12 @@ test("every hop on the connection path has an icon and weak Wi-Fi is not shown a
     const html = render(ClientPathStrip, { client, snap, compact });
     assert.equal(html.match(/data-hop/g).length, 4);
     assert.equal(html.match(/id="hgBe6500Side"/g).length, 1);
-    assert.match(html, /china-telecom\.svg/);
+    assert.match(html, /<img[^>]+src=/);
     assert.match(html, /text-\[var\(--u5-bad\)\]/);
   }
+  const carrier = read("src/components/IspCarrierLogo.tsx");
+  assert.match(carrier, /import chinaTelecomLogo from "\.\.\/assets\/china-telecom\.svg"/);
+  assert.match(carrier, /src=\{chinaTelecomLogo\}/);
 });
 
 test("retired control styles and the second icon set stay gone", async () => {

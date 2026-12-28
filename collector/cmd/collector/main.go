@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"homelab-os/collector/internal/compat"
 	"homelab-os/collector/internal/observe"
 	"homelab-os/collector/internal/traffic"
 )
@@ -147,13 +148,102 @@ func main() {
 func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.Handler {
 	names := monitor.Names
 	mux := http.NewServeMux()
-	newSpeedTests(externalSpeedTest).register(mux)
+	newSpeedTests(externalSpeedTest, monitor.Config).register(mux)
+	registerPing(mux)
 	mux.HandleFunc("GET /api/v1/telemetry", func(w http.ResponseWriter, r *http.Request) {
 		state := monitor.Read(r.Context())
+		if r.URL.Query().Get("format") == "full" {
+			history := r.URL.Query().Get("history")
+			writeJSON(w, compat.Telemetry(state, monitor.Config, compat.Options{
+				Compact: r.URL.Query().Get("compact") == "1",
+				History: history == "1" || history == "long",
+			}))
+			return
+		}
+		// The older status view consumes only logical WAN history and proxy summary.
+		state.PhysicalSeries = nil
+		if state.Proxy != nil {
+			proxy := *state.Proxy
+			proxy.Proxies, proxy.Flows, proxy.Rates = nil, nil, nil
+			state.Proxy = &proxy
+		}
 		if r.URL.Query().Get("history") != "long" && len(state.Series) > 60 {
 			state.Series = state.Series[len(state.Series)-60:]
 		}
 		writeJSON(w, state)
+	})
+	mux.HandleFunc("GET /api/v1/auth/status", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{
+			"ok":            true,
+			"authEnabled":   false,
+			"authenticated": true,
+			"method":        "lan",
+		})
+	})
+	mux.HandleFunc("GET /api/v1/observe/overview", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, compat.OverviewPings(monitor.Read(r.Context()), monitor.Config))
+	})
+	mux.HandleFunc("GET /api/v1/radios", func(w http.ResponseWriter, r *http.Request) {
+		ap := monitor.Radios(r.Context(), r.URL.Query().Get("refresh") == "1" && fullUIManualRequest(r))
+		writeJSON(w, compat.Radios(ap))
+	})
+	mux.HandleFunc("GET /api/v1/ports/history", func(w http.ResponseWriter, _ *http.Request) {
+		// Portable interface counters are real-time only. Do not synthesize a
+		// per-port history from WAN/LAN traffic that was not attributed to a port.
+		writeJSON(w, map[string]any{
+			"ok":        false,
+			"stepSec":   300,
+			"updatedAt": 0,
+			"ports":     []any{},
+		})
+	})
+	mux.HandleFunc("GET /api/v1/analytics/traffic", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{
+			"ok":    false,
+			"error": "traffic attribution unavailable",
+		})
+	})
+	mux.HandleFunc("GET /api/v1/observe/topology/events", func(w http.ResponseWriter, r *http.Request) {
+		// The collector does not persist client-presence transitions. An empty
+		// list would falsely assert that no events happened.
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":    false,
+			"error": "topology event history unavailable",
+		})
+	})
+	mux.HandleFunc("GET /api/v1/timeline", func(w http.ResponseWriter, _ *http.Request) {
+		// This collector has no persistent audit or presence event source.
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":    false,
+			"error": "timeline history unavailable",
+		})
+	})
+	mux.HandleFunc("GET /api/v1/clients/throughput", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		value, err := traffic.ReadClientThroughput(
+			r.Context(), db,
+			r.URL.Query().Get("mac"), r.URL.Query().Get("ip"),
+			r.URL.Query().Get("window"), time.Now(),
+		)
+		switch {
+		case errors.Is(err, traffic.ErrRange):
+			http.Error(w, "invalid or unsupported window", http.StatusBadRequest)
+		case errors.Is(err, traffic.ErrNoClientSamples):
+			writeJSONStatus(w, http.StatusNotFound, map[string]any{"ok": false, "error": "no persisted client samples"})
+		case err != nil:
+			http.Error(w, "client history unavailable", http.StatusServiceUnavailable)
+		default:
+			writeJSON(w, value)
+		}
+	})
+	mux.HandleFunc("GET /api/v1/clients/audit", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
+			"ok":    false,
+			"error": "client audit unavailable",
+		})
 	})
 	mux.HandleFunc("GET /api/v1/traffic/samples", func(w http.ResponseWriter, r *http.Request) {
 		end := time.Now().Unix()
@@ -180,7 +270,11 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 			http.Error(w, "database unavailable", 503)
 			return
 		}
-		writeJSON(w, map[string]any{"ok": true, "service": "homelab"})
+		writeJSON(w, map[string]any{
+			"ok":      true,
+			"service": "homelab",
+			"mode":    "live",
+		})
 	})
 	mux.HandleFunc("GET /api/v1/traffic/current", func(w http.ResponseWriter, r *http.Request) {
 		date, e := traffic.LatestDate(db)
@@ -272,6 +366,12 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+func writeJSONStatus(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 func headers(next http.Handler) http.Handler {

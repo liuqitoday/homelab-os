@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -12,16 +13,88 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
+const (
+	maxProxyEntries  = 2000
+	maxProxyOptions  = 2000
+	maxProxyHistory  = 20
+	maxProxyFlows    = 500
+	maxProxyFlowText = 640
+)
+
+type ProxyHistoryPoint struct {
+	Time  string `json:"time,omitempty"`
+	Delay *int   `json:"delay,omitempty"`
+}
+
+// ProxyEntry contains only the fields the read-only console renders from
+// OpenClash. Credentials, server addresses, UUIDs and transport options are
+// deliberately not part of this type, so response fields cannot leak through
+// JSON decoding.
+type ProxyEntry struct {
+	Name    string              `json:"name,omitempty"`
+	Type    string              `json:"type,omitempty"`
+	Now     string              `json:"now,omitempty"`
+	All     []string            `json:"all,omitempty"`
+	Alive   *bool               `json:"alive,omitempty"`
+	Hidden  bool                `json:"hidden,omitempty"`
+	History []ProxyHistoryPoint `json:"history,omitempty"`
+}
+
+// ProxyFlow matches the read-only flow shape consumed by the original UI.
+// Every flow is explicitly non-controllable: the collector never closes it.
+type ProxyFlow struct {
+	Source       string  `json:"source"`
+	Controllable bool    `json:"controllable"`
+	ID           string  `json:"id"`
+	Time         string  `json:"time"`
+	SourceIP     string  `json:"sourceIp"`
+	Host         string  `json:"host"`
+	Port         *int    `json:"port,omitempty"`
+	Network      string  `json:"network,omitempty"`
+	Rule         string  `json:"rule"`
+	RulePayload  string  `json:"rulePayload"`
+	Egress       string  `json:"egress"`
+	IsProxy      bool    `json:"isProxy"`
+	DownloadMB   float64 `json:"downloadMb"`
+	UploadMB     float64 `json:"uploadMb"`
+}
+
+type proxyTrafficCounters struct {
+	upload   uint64
+	download uint64
+	isProxy  bool
+	unknown  bool
+}
+
+type proxyTrafficSnapshot struct {
+	at          time.Time
+	connections map[string]proxyTrafficCounters
+}
+
 type Proxy struct {
-	Version     string `json:"version"`
-	Node        string `json:"node"`
-	Connections *int   `json:"connections"`
+	Version        string                `json:"version"`
+	Node           string                `json:"node"`
+	Connections    *int                  `json:"connections"`
+	Mode           string                `json:"mode,omitempty"`
+	Group          string                `json:"group,omitempty"`
+	Selection      []string              `json:"selection,omitempty"`
+	Proxies        map[string]ProxyEntry `json:"proxies,omitempty"`
+	Flows          []ProxyFlow           `json:"flows,omitempty"`
+	FlowsTruncated bool                  `json:"flowsTruncated,omitempty"`
+	// Rates contains proxy-attributed connection throughput in bytes per second.
+	// A nil element records an interval without two valid monotonic snapshots.
+	Rates    []*Rate               `json:"rates,omitempty"`
+	snapshot *proxyTrafficSnapshot `json:"-"`
 }
 type Container struct {
+	ID     string  `json:"-"`
 	Name   string  `json:"name"`
 	Image  string  `json:"image"`
 	State  string  `json:"state"`
@@ -84,57 +157,457 @@ func (c Config) proxy(ctx context.Context) *Proxy {
 		return nil
 	}
 	out := &Proxy{Version: version.Version}
-	var active struct{ Connections []struct{} }
+	var config struct {
+		Mode string `json:"mode"`
+	}
+	if get(ctx, reader, base+"/configs", key, &config) {
+		out.Mode = proxyToken(config.Mode, 24)
+	}
+	var active struct {
+		Connections []rawProxyConnection `json:"connections"`
+	}
 	if get(ctx, reader, base+"/connections", key, &active) && active.Connections != nil {
 		n := len(active.Connections)
 		out.Connections = &n
-	}
-	if p.Group != "" {
-		var groups struct {
-			Proxies map[string]struct{ Now, Type string }
+		out.Flows, out.FlowsTruncated = proxyFlows(active.Connections)
+		out.snapshot = &proxyTrafficSnapshot{
+			at:          time.Now(),
+			connections: proxyConnectionCounters(active.Connections),
 		}
-		if get(ctx, reader, base+"/proxies", key, &groups) {
-			name := p.Group
-			selected := false
-			for range 12 {
-				v, ok := groups.Proxies[name]
-				if !ok {
-					if selected && providerNode(ctx, base, key, name) {
-						out.Node = name
-					}
-					break
-				}
-				if v.Now == "" {
-					if v.Type != "" && name != p.Group && v.Type != "LoadBalance" {
-						out.Node = name
-					}
-					break
-				}
-				selected = true
-				name = v.Now
+	}
+
+	var groups struct {
+		Proxies map[string]rawProxy `json:"proxies"`
+	}
+	if !get(ctx, reader, base+"/proxies", key, &groups) || groups.Proxies == nil {
+		return out
+	}
+	entries := proxyEntries(groups.Proxies, maxProxyEntries)
+	if proxyNeedsProviders(entries, p.Group) {
+		entries = mergeProviderEntries(entries, fetchProviderEntries(ctx, base, key))
+	}
+	out.Proxies = entries
+	out.Group = proxyName(p.Group)
+	out.Node, out.Selection = resolveProxySelection(entries, p.Group)
+	return out
+}
+
+type rawProxyHistory struct {
+	Time  string `json:"time"`
+	Delay *int   `json:"delay"`
+}
+
+type rawProxy struct {
+	Name    string            `json:"name"`
+	Type    string            `json:"type"`
+	Now     string            `json:"now"`
+	All     []string          `json:"all"`
+	Alive   *bool             `json:"alive"`
+	Hidden  bool              `json:"hidden"`
+	History []rawProxyHistory `json:"history"`
+}
+
+type rawProxyConnection struct {
+	ID       string `json:"id"`
+	Metadata struct {
+		SourceIP        string          `json:"sourceIP"`
+		SourcePort      json.RawMessage `json:"sourcePort"`
+		DestinationIP   string          `json:"destinationIP"`
+		Host            string          `json:"host"`
+		Network         string          `json:"network"`
+		DestinationPort json.RawMessage `json:"destinationPort"`
+	} `json:"metadata"`
+	Upload      uint64          `json:"upload"`
+	Download    uint64          `json:"download"`
+	Start       json.RawMessage `json:"start"`
+	Chains      []string        `json:"chains"`
+	Rule        string          `json:"rule"`
+	RulePayload string          `json:"rulePayload"`
+}
+
+func proxyText(s string, max int) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
+	if utf8.RuneCountInString(s) > max {
+		r := []rune(s)
+		return string(r[:max])
+	}
+	return s
+}
+
+func proxyName(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || utf8.RuneCountInString(s) > 512 {
+		return ""
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
+	return s
+}
+
+func proxyToken(s string, max int) string {
+	s = strings.ToLower(proxyText(s, max))
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
+			return ""
+		}
+	}
+	return s
+}
+
+func proxyBuiltin(name string) bool {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE":
+		return true
+	default:
+		return false
+	}
+}
+
+func proxyHistory(in []rawProxyHistory) []ProxyHistoryPoint {
+	if len(in) == 0 {
+		return nil
+	}
+	start := max(0, len(in)-maxProxyHistory)
+	out := make([]ProxyHistoryPoint, 0, min(len(in), maxProxyHistory))
+	for _, v := range in[start:] {
+		point := ProxyHistoryPoint{Time: proxyText(v.Time, 64)}
+		if v.Delay != nil && *v.Delay >= 0 {
+			delay := *v.Delay
+			point.Delay = &delay
+		}
+		if point.Time != "" || point.Delay != nil {
+			out = append(out, point)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func normalizeProxyEntry(key string, raw rawProxy) (string, ProxyEntry, bool) {
+	name := proxyName(key)
+	if name == "" {
+		name = proxyName(raw.Name)
+	}
+	if name == "" {
+		return "", ProxyEntry{}, false
+	}
+	entry := ProxyEntry{
+		Name:    name,
+		Type:    proxyName(raw.Type),
+		Now:     proxyName(raw.Now),
+		Hidden:  raw.Hidden,
+		History: proxyHistory(raw.History),
+	}
+	if raw.Alive != nil {
+		alive := *raw.Alive
+		entry.Alive = &alive
+	}
+	if len(raw.All) > 0 {
+		seen := map[string]bool{}
+		for i, option := range raw.All {
+			if i >= maxProxyOptions {
+				break
+			}
+			option = proxyName(option)
+			if option == "" || seen[option] {
+				continue
+			}
+			seen[option] = true
+			entry.All = append(entry.All, option)
+		}
+	}
+	if entry.Type == "" && entry.Now == "" && len(entry.All) == 0 && len(entry.History) == 0 && entry.Alive == nil {
+		return "", ProxyEntry{}, false
+	}
+	return name, entry, true
+}
+
+func proxyEntries(raw map[string]rawProxy, limit int) map[string]ProxyEntry {
+	out := make(map[string]ProxyEntry, min(len(raw), limit))
+	for key, value := range raw {
+		if len(out) >= limit {
+			break
+		}
+		if name, entry, ok := normalizeProxyEntry(key, value); ok {
+			out[name] = entry
+		}
+	}
+	return out
+}
+
+func proxyNeedsProviders(entries map[string]ProxyEntry, group string) bool {
+	needed := false
+	for _, entry := range entries {
+		for _, option := range entry.All {
+			if _, ok := entries[option]; !ok && !proxyBuiltin(option) {
+				needed = true
+			}
+		}
+	}
+	if group != "" {
+		name := group
+		selected := false
+		for range 12 {
+			entry, ok := entries[name]
+			if !ok {
+				return needed || selected && !proxyBuiltin(name)
+			}
+			if entry.Now == "" {
+				return needed
+			}
+			selected = true
+			name = entry.Now
+		}
+		return needed
+	}
+	return needed
+}
+
+func fetchProviderEntries(ctx context.Context, base, key string) map[string]ProxyEntry {
+	var providers struct {
+		Providers map[string]struct {
+			Proxies []rawProxy `json:"proxies"`
+		} `json:"providers"`
+	}
+	if !get(ctx, reader, base+"/providers/proxies", key, &providers) {
+		return nil
+	}
+	out := map[string]ProxyEntry{}
+	for _, provider := range providers.Providers {
+		for _, raw := range provider.Proxies {
+			if len(out) >= maxProxyEntries {
+				return out
+			}
+			name, entry, ok := normalizeProxyEntry(raw.Name, raw)
+			if !ok || entry.Type == "" {
+				continue
+			}
+			if _, exists := out[name]; !exists {
+				out[name] = entry
 			}
 		}
 	}
 	return out
 }
 
-func providerNode(ctx context.Context, base, key, name string) bool {
-	var providers struct {
-		Providers map[string]struct {
-			Proxies []struct{ Name, Type string }
-		}
-	}
-	if !get(ctx, reader, base+"/providers/proxies", key, &providers) {
-		return false
-	}
-	for _, provider := range providers.Providers {
-		for _, node := range provider.Proxies {
-			if node.Name == name && node.Type != "" {
-				return true
+func mergeProviderEntries(entries, providers map[string]ProxyEntry) map[string]ProxyEntry {
+	for name, provider := range providers {
+		entry, exists := entries[name]
+		if exists {
+			if entry.Type == "" {
+				entry.Type = provider.Type
 			}
+			if len(entry.History) == 0 && len(provider.History) > 0 {
+				entry.History = provider.History
+			}
+			if entry.Alive == nil && provider.Alive != nil {
+				alive := *provider.Alive
+				entry.Alive = &alive
+			}
+			entries[name] = entry
+			continue
+		}
+		if len(entries) >= maxProxyEntries {
+			break
+		}
+		entries[name] = provider
+	}
+	return entries
+}
+
+func resolveProxySelection(entries map[string]ProxyEntry, group string) (string, []string) {
+	if group == "" {
+		return "", nil
+	}
+	name := group
+	selected := false
+	seen := map[string]bool{}
+	var selection []string
+	for range 12 {
+		if seen[name] {
+			break
+		}
+		seen[name] = true
+		entry, ok := entries[name]
+		if !ok {
+			break
+		}
+		if entry.Now == "" {
+			if selected && entry.Type != "" && !strings.EqualFold(entry.Type, "LoadBalance") {
+				return name, selection
+			}
+			break
+		}
+		if len(selection) == 0 || selection[len(selection)-1] != name {
+			selection = append(selection, name)
+		}
+		selected = true
+		name = entry.Now
+	}
+	return "", selection
+}
+
+func proxyPort(raw json.RawMessage) *int {
+	value := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 {
+		return nil
+	}
+	return &port
+}
+
+var proxyTimeZone = time.FixedZone("CST", 8*60*60)
+
+func proxyStart(raw json.RawMessage) string {
+	value := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	if value == "" {
+		return ""
+	}
+	if t, err := time.Parse(time.RFC3339Nano, value); err == nil {
+		return t.In(proxyTimeZone).Format("01/02 15:04:05")
+	}
+	if n, err := strconv.ParseInt(value, 10, 64); err == nil && n > 0 {
+		return time.Unix(n, 0).In(proxyTimeZone).Format("01/02 15:04:05")
+	}
+	return ""
+}
+
+func proxyFlowID(raw string) string {
+	id := proxyText(raw, 128)
+	if id == "" {
+		return ""
+	}
+	for _, r := range id {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != ':' && r != '.' {
+			return ""
 		}
 	}
-	return false
+	return id
+}
+
+func proxySourceIP(raw string) string {
+	raw = strings.TrimSpace(raw)
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return ""
+	}
+	return addr.String()
+}
+
+func proxyFlowTarget(host, destination string) string {
+	if value := proxyText(host, 512); value != "" {
+		return value
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(destination))
+	if err != nil {
+		return ""
+	}
+	return addr.String()
+}
+
+func proxyEgress(chains []string) (string, bool) {
+	// Mihomo reports chains from the leaf exit back toward the policy group,
+	// e.g. ["Provider Exit", "Main", "GLOBAL"]. The first entry is the
+	// outbound that actually handled the connection.
+	if len(chains) == 0 {
+		return "", false
+	}
+	value := proxyName(chains[0])
+	switch upper := strings.ToUpper(value); upper {
+	case "DIRECT", "REJECT", "REJECT-DROP":
+		return upper, false
+	case "", "PASS", "COMPATIBLE", "UNKNOWN":
+		return "", false
+	default:
+		return value, true
+	}
+}
+
+// SpeedEgress verifies the particular CONNECT tunnel used by the test. A
+// policy selection alone cannot prove how the rules routed this destination.
+func SpeedEgress(ctx context.Context, client *http.Client, base, key string, local netip.AddrPort) string {
+	var active struct{ Connections []rawProxyConnection }
+	if !local.IsValid() || !get(ctx, client, strings.TrimRight(base, "/")+"/connections", key, &active) {
+		return ""
+	}
+	for _, c := range active.Connections {
+		m := c.Metadata
+		addr, err := netip.ParseAddr(m.SourceIP)
+		port := proxyPort(m.SourcePort)
+		if err != nil || port == nil || addr.Unmap() != local.Addr().Unmap() || *port != int(local.Port()) || !strings.EqualFold(m.Host, "speed.cloudflare.com") {
+			continue
+		}
+		if exit, proxied := proxyEgress(c.Chains); proxied {
+			return exit
+		}
+	}
+	return ""
+}
+
+func proxyConnectionCounters(raw []rawProxyConnection) map[string]proxyTrafficCounters {
+	out := make(map[string]proxyTrafficCounters, len(raw))
+	for _, conn := range raw {
+		id := proxyFlowID(conn.ID)
+		if id == "" {
+			continue
+		}
+		egress, isProxy := proxyEgress(conn.Chains)
+		out[id] = proxyTrafficCounters{
+			upload:   conn.Upload,
+			download: conn.Download,
+			isProxy:  isProxy,
+			unknown:  egress == "",
+		}
+	}
+	return out
+}
+
+func proxyFlows(raw []rawProxyConnection) ([]ProxyFlow, bool) {
+	out := make([]ProxyFlow, 0, min(len(raw), maxProxyFlows))
+	truncated := len(raw) > maxProxyFlows
+	for _, conn := range raw {
+		if len(out) >= maxProxyFlows {
+			break
+		}
+		id := proxyFlowID(conn.ID)
+		if id == "" {
+			continue
+		}
+		egress, isProxy := proxyEgress(conn.Chains)
+		out = append(out, ProxyFlow{
+			Source:       "mihomo",
+			Controllable: false,
+			ID:           id,
+			Time:         proxyStart(conn.Start),
+			SourceIP:     proxySourceIP(conn.Metadata.SourceIP),
+			Host:         proxyFlowTarget(conn.Metadata.Host, conn.Metadata.DestinationIP),
+			Port:         proxyPort(conn.Metadata.DestinationPort),
+			Network:      proxyToken(conn.Metadata.Network, 16),
+			Rule:         proxyText(conn.Rule, 128),
+			RulePayload:  proxyText(conn.RulePayload, maxProxyFlowText),
+			Egress:       egress,
+			IsProxy:      isProxy,
+			DownloadMB:   math.Round(float64(conn.Download)/(1<<20)*1000) / 1000,
+			UploadMB:     math.Round(float64(conn.Upload)/(1<<20)*1000) / 1000,
+		})
+	}
+	if len(out) == 0 {
+		return nil, truncated
+	}
+	return out, truncated
 }
 
 func playlist(ctx context.Context, endpoint string) *bool {
@@ -180,7 +653,7 @@ func containers(ctx context.Context, socket string) []Container {
 		if len(v.Names) == 0 || !dockerID.MatchString(v.ID) {
 			continue
 		}
-		d := Container{Name: strings.TrimPrefix(v.Names[0], "/"), Image: v.Image, State: v.State}
+		d := Container{ID: v.ID, Name: strings.TrimPrefix(v.Names[0], "/"), Image: v.Image, State: v.State}
 		if v.State == "running" && i < 32 {
 			var stats struct {
 				Memory struct{ Usage *uint64 } `json:"memory_stats"`

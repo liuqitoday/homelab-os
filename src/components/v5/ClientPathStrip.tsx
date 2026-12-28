@@ -52,10 +52,12 @@ export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps)
       : tr("上联"));
 
   const wanOffline = snap.wanOnline === false;
+  const wanUnknown = typeof snap.wanOnline !== "boolean";
   const ispName = snap.router?.ispDisplay || snap.router?.ispName || tr("运营商 WAN");
   const wanPingMs = carrierHopMs(snap);
-  const wanPing = wanOffline ? tr("离线") : wanPingMs > 0 ? fmtHop(wanPingMs) : "—";
-  const wanLinkTone: "ok" | "muted" | "bad" = wanOffline ? "bad" : wanPingMs > 0 ? "ok" : "muted";
+  const wanPing = wanOffline ? tr("离线") : wanUnknown ? "—" : wanPingMs > 0 ? fmtHop(wanPingMs) : "—";
+  const wanLinkTone: "ok" | "muted" | "bad" =
+    wanOffline ? "bad" : wanUnknown ? "muted" : wanPingMs > 0 ? "ok" : "muted";
 
   const gwHost =
     typeof window !== "undefined" && /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname)
@@ -112,8 +114,8 @@ export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps)
     {
       icon: (size) => <IspCarrierLogo carrierId={snap.router?.ispCarrierId} size={size === "md" ? 40 : 30} />,
       title: ispName,
-      sub: [wanOffline ? tr("离线") : snap.router?.wanIp || tr("外网出口")],
-      tone: wanOffline ? "bad" : "ok",
+      sub: [wanOffline ? tr("离线") : wanUnknown ? tr("状态未知") : snap.router?.wanIp || tr("外网出口")],
+      tone: wanOffline ? "bad" : wanUnknown ? "muted" : "ok",
     },
   ];
 

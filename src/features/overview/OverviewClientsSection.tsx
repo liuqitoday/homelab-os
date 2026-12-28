@@ -27,17 +27,13 @@ export interface OverviewClientsSectionProps {
   mediumWifiCount: number;
   criticalWifiCount: number;
   weakWifiCount: number;
-  proxySharePct: number;
+  proxySharePct: number | undefined;
   clientRate: (c: ClientDevice) => number;
   clientVolume: (c: ClientDevice) => number;
   volumeText: (c: ClientDevice) => string;
   onOpenClients: () => void;
   onOpenClientDetail: (id: string) => void;
   onOpenTopology: () => void;
-  onOpenFloorplan: () => void;
-  onOpenRadio: () => void;
-  onOpenPolicy?: () => void;
-  onOpenEvents: () => void;
 }
 
 function middleEllipsis(name: string, maxLen: number): string {
@@ -64,13 +60,9 @@ function compactAccessTag(c: ClientDevice): string {
 function OverviewSecurityDnsBlock({
   snap,
   onlineClients,
-  onOpenPolicy,
-  onOpenEvents,
 }: {
   snap: NetworkSnapshot;
   onlineClients: ClientDevice[];
-  onOpenPolicy?: () => void;
-  onOpenEvents: () => void;
 }) {
   const internalZoneCount = onlineClients.filter((c) => c.zone === "internal").length;
   const iotZoneCount = onlineClients.filter((c) => c.zone === "iot").length;
@@ -158,13 +150,6 @@ function OverviewSecurityDnsBlock({
         <span className="whitespace-nowrap text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
           {tr("安全域与 DNS 透明流")}
         </span>
-        <button
-          type="button"
-          onClick={onOpenPolicy ?? onOpenEvents}
-          className="whitespace-nowrap text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline"
-        >
-          {tr("策略中心")}
-        </button>
       </div>
 
       <div className={`grid ${securityGridCols} gap-3 pt-0.5`}>
@@ -205,10 +190,6 @@ export function OverviewClientsSection({
   onOpenClients,
   onOpenClientDetail,
   onOpenTopology,
-  onOpenFloorplan,
-  onOpenRadio,
-  onOpenPolicy,
-  onOpenEvents,
 }: OverviewClientsSectionProps) {
   const primaryAp = snap.apNodes.find((a) => !/无线|wireless|mesh/i.test(a.backhaul)) ?? snap.apNodes[0];
   const meshAps = snap.apNodes.filter((a) => a.id !== primaryAp?.id);
@@ -312,9 +293,6 @@ export function OverviewClientsSection({
                   ]}
                 />
               </div>
-              <button type="button" onClick={onOpenRadio} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
-                {tr("查看射频")}
-              </button>
             </div>
 
             <div className="flex flex-col gap-1.5 pt-0.5">
@@ -353,18 +331,20 @@ export function OverviewClientsSection({
           <OverviewSecurityDnsBlock
             snap={snap}
             onlineClients={onlineClients}
-            onOpenPolicy={onOpenPolicy}
-            onOpenEvents={onOpenEvents}
           />
 
           {snap.apNodes.map((ap) => {
             const channelSummary = [ap.channel5g, ap.channel24g].filter(Boolean).join(" / ");
+            const apClientCount =
+              typeof ap.clients5g === "number" &&
+              typeof ap.clients24g === "number" &&
+              typeof ap.clientsIot === "number"
+                ? ap.clients5g + ap.clients24g + ap.clientsIot
+                : undefined;
             return (
-              <button
+              <div
                 key={ap.id}
-                type="button"
-                onClick={onOpenRadio}
-                className={`flex items-center justify-between gap-2.5 py-1 text-left transition-opacity hover:opacity-80 ${apColSpanCls}`}
+                className={`flex items-center justify-between gap-2.5 py-1 ${apColSpanCls}`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <HardwareGlyph kind={!/无线|wireless|mesh/i.test(ap.backhaul) ? "router-ap" : "mesh-ap"} size="sm" />
@@ -380,10 +360,10 @@ export function OverviewClientsSection({
                     {ap.online ? tr("在线") : tr("离线")}
                   </div>
                   <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                    {tr("{0} 台", ap.clients5g + ap.clients24g + ap.clientsIot)}
+                    {apClientCount === undefined ? "—" : tr("{0} 台", apClientCount)}
                   </div>
                 </div>
-              </button>
+              </div>
             );
           })}
           {meshAps.map((ap) => (
@@ -422,9 +402,6 @@ export function OverviewClientsSection({
               {tr("无线信号覆盖密度")}{" "}
               <span className={`ml-1.5 font-normal ${bandStatusCls}`}>{bandStatusText}</span>
             </span>
-            <button type="button" onClick={onOpenFloorplan} className="text-[length:var(--u5-fs-sm)] text-[var(--u5-blue)] hover:underline">
-              {tr("户型图")}
-            </button>
           </div>
           <WifiSignalRuler dots={signalDots} onSelectClient={onOpenClientDetail} />
         </div>

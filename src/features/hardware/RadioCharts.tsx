@@ -34,7 +34,7 @@ export function GaussianSpectrumSvg({
   }, []);
 
   const active = radios.find((r) => (band === "5g" ? r.band === "5 GHz" : r.band === "2.4 GHz"));
-  if (!active) {
+  if (!active || typeof active.channel !== "number" || active.channel <= 0) {
     return (
       <div className="flex h-[176px] items-center justify-center rounded-[var(--u5-r-panel)] bg-[var(--u5-subtle)] text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
         {tr("暂无 {0} 实测射频扫描数据", band === "5g" ? "5 GHz" : "2.4 GHz")}
@@ -75,7 +75,7 @@ export function GaussianSpectrumSvg({
     return 0.5;
   };
 
-  const rawFrac = chToFrac(Number(active.channel) || allTickChs[0]);
+  const rawFrac = chToFrac(active.channel);
   const channelFrac = Math.min(0.92, Math.max(0.08, rawFrac));
 
   const ourHalf = band === "5g" ? plotW * 0.14 : plotW * 0.13;
@@ -83,9 +83,9 @@ export function GaussianSpectrumSvg({
   const ourPeakY = padT + plotH * 0.14;
   const ourPath = `M ${ourCenter - ourHalf} ${baseY} C ${ourCenter - ourHalf * 0.62} ${baseY}, ${ourCenter - ourHalf * 0.56} ${ourPeakY}, ${ourCenter - ourHalf * 0.34} ${ourPeakY} L ${ourCenter + ourHalf * 0.34} ${ourPeakY} C ${ourCenter + ourHalf * 0.56} ${ourPeakY}, ${ourCenter + ourHalf * 0.62} ${baseY}, ${ourCenter + ourHalf} ${baseY}`;
 
-  const nbrCount = Math.max(active.coChannelExternal, active.strongNeighbors);
+  const nbrCount = Math.max(active.coChannelExternal ?? 0, active.strongNeighbors ?? 0);
   const hasNbrDbm = typeof active.strongestDbm === "number" && active.strongestDbm < 0;
-  const nbrDbm = hasNbrDbm ? active.strongestDbm : -75;
+  const nbrDbm = typeof active.strongestDbm === "number" && active.strongestDbm < 0 ? active.strongestDbm : -75;
   const nbrPeakFrac = Math.max(0.26, Math.min(0.74, (-nbrDbm - 30) / 70));
   const nbrPeakY = padT + plotH * nbrPeakFrac;
   const nbrHalf = plotW * 0.15;

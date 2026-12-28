@@ -15,6 +15,7 @@ import type { PolicySubTab } from "../components/v5/PolicyV5";
 import type { SpeedMode } from "../components/v5/SpeedV5";
 import type { SettingKey } from "../features/settings/SettingsNavConfig";
 import type { DriveSection } from "../features/drive/DriveView";
+import { appUrl, isConsoleEntry, stripAppBase } from "../lib/appBase.ts";
 
 export interface AppRoute {
   module: V5Module;
@@ -79,6 +80,7 @@ export function normalizeTab(mod: V5Module, rawTab?: string | null): string {
 }
 
 export function parseRouteFromUrl(pathname: string, search: string, hash: string): AppRoute | null {
+  pathname = stripAppBase(pathname);
   const params = new URLSearchParams(search);
   const clientId = params.get("client") || null;
   const policyMac = (params.get("mac") || "").toUpperCase();
@@ -102,6 +104,11 @@ export function parseRouteFromUrl(pathname: string, search: string, hash: string
   // Legacy hash shortcuts (#speed, #proxy, #/hardware, #policy, #console, #network)
   const hashSeg = hash.replace(/^#\/?/, "").toLowerCase();
   if (hashSeg) {
+    const previous = { devices: "clients", history: "timeline", services: "console" } as const;
+    if (Object.hasOwn(previous, hashSeg)) {
+      const module = previous[hashSeg as keyof typeof previous];
+      return { module, tab: DEFAULT_TABS[module], clientId: null, policyMac: "" };
+    }
     const mapped: V5Module | null =
       hashSeg === "network"
         ? "overview"
@@ -129,7 +136,49 @@ export function buildRouteUrl(route: AppRoute): string {
   }
   const qs = params.toString();
   const basePath = route.module === "overview" && !qs ? "/" : `/${route.module}`;
-  return qs ? `${basePath}?${qs}` : basePath;
+  const logical = qs ? `${basePath}?${qs}` : basePath;
+  if (isConsoleEntry() && route.module === "console") return "/console/console";
+  return appUrl(logical);
+}
+
+const AVAILABLE_MODULES: readonly V5Module[] = [
+  "overview",
+  "topology",
+  "clients",
+  "timeline",
+  "proxy",
+  "speed",
+  "docker",
+  "console",
+];
+
+/**
+ * Old bookmarks for modules outside this read-only fork land on the closest
+ * retained view. Parsing remains lossless for upstream tests, while navigation
+ * and restore paths only expose supported destinations.
+ */
+export function normalizeAvailableRoute(route: AppRoute): AppRoute {
+  if (route.module === "hardware") {
+    return { module: "topology", tab: "flow", clientId: null, policyMac: "" };
+  }
+  if (route.module === "policy") {
+    return { module: "timeline", tab: DEFAULT_TABS.timeline, clientId: null, policyMac: route.policyMac };
+  }
+  if (route.module === "drive") {
+    return { module: "docker", tab: DEFAULT_TABS.docker, clientId: null, policyMac: "" };
+  }
+  if (route.module === "settings") {
+    return { module: "console", tab: DEFAULT_TABS.console, clientId: null, policyMac: "" };
+  }
+  if (route.module === "topology" && route.tab === "floorplan") {
+    return { ...route, tab: "flow" };
+  }
+  if (route.module === "clients" && route.tab === "bluetooth") {
+    return { ...route, tab: "list" };
+  }
+  return AVAILABLE_MODULES.includes(route.module)
+    ? route
+    : { module: "overview", tab: DEFAULT_TABS.overview, clientId: null, policyMac: "" };
 }
 
 function readSavedRoute(): AppRoute {
@@ -161,7 +210,7 @@ export function resolveInitialRoute(): AppRoute {
     return { module: "overview", tab: DEFAULT_TABS.overview, clientId: null, policyMac: "" };
   }
   const fromUrl = parseRouteFromUrl(window.location.pathname, window.location.search, window.location.hash);
-  return fromUrl ?? readSavedRoute();
+  return normalizeAvailableRoute(fromUrl ?? readSavedRoute());
 }
 
 /** What a reload keeps from its history entry: where it was opened from, and the drive folder on the files page. */
@@ -215,12 +264,12 @@ export function useRouter() {
               policyMac: "",
             };
       if (VALID_MODULES.includes(stateRoute.module)) {
-        const normalized: AppRoute = {
+        const normalized: AppRoute = normalizeAvailableRoute({
           module: stateRoute.module,
           tab: normalizeTab(stateRoute.module, stateRoute.tab),
           clientId: stateRoute.clientId || null,
           policyMac: stateRoute.policyMac || "",
-        };
+        });
         routeRef.current = normalized;
         saveRoute(normalized);
         setRoute(normalized);
@@ -271,12 +320,12 @@ export function useRouter() {
           : mod === prev.module
             ? prev.tab
             : DEFAULT_TABS[mod];
-      const target: AppRoute = {
+      const target: AppRoute = normalizeAvailableRoute({
         module: mod,
         tab,
         clientId: next.clientId !== undefined ? next.clientId : mod === "clients" && next.module === undefined ? prev.clientId : null,
         policyMac: next.policyMac !== undefined ? next.policyMac.toUpperCase() : mod === "policy" ? prev.policyMac : "",
-      };
+      });
       if (routesEqual(prev, target)) return;
 
       routeRef.current = target;
@@ -330,22 +379,6 @@ export function useRouter() {
     navigate({ module: "clients", tab: "list", clientId: null }, { replace: true });
   }, [navigate]);
 
-  /** Back to the phone index: step back when we came from it, so the browser's Back does not reopen the section. */
-  const closeSettingsSection = useCallback(() => {
-    if ((window.history.state as { hlFrom?: string } | null)?.hlFrom === "settings:main") {
-      window.history.back();
-      return;
-    }
-    navigate({ module: "settings", tab: "main" }, { replace: true });
-  }, [navigate]);
-
-  const openDevicePolicy = useCallback(
-    (mac: string) => {
-      navigate({ module: "policy", tab: "device", policyMac: mac.toUpperCase(), clientId: null });
-    },
-    [navigate],
-  );
-
   const openTimeline = useCallback(
     (mac = "") => {
       navigate({ module: "timeline", policyMac: mac, clientId: null });
@@ -361,8 +394,6 @@ export function useRouter() {
     selectTab,
     openClient,
     closeClient,
-    closeSettingsSection,
-    openDevicePolicy,
     openTimeline,
   };
 }

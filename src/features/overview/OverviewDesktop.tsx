@@ -19,15 +19,13 @@ export interface OverviewDesktopProps {
   wifiClients: ClientDevice[];
   activeTiles: ClientDevice[];
   topRateClients: ClientDevice[];
-  upPorts: number;
-  runningDocker: number;
+  dockerAvailable: boolean;
+  runningDocker: number | undefined;
   liveApps: LiveAppItem[];
   chartSeries: OverviewChartSeries;
-  total24hGb: number;
-  proxySharePct: number;
+  total24hGb: number | undefined;
+  proxySharePct: number | undefined;
   signalDots: SignalDot[];
-  nvmeDrive: NetworkSnapshot["storage"][number] | undefined;
-  sataDrive: NetworkSnapshot["storage"][number] | undefined;
   usLatency: number | undefined;
   measuredWifiCount: number;
   strongWifiCount: number;
@@ -40,14 +38,9 @@ export interface OverviewDesktopProps {
   onOpenClients: () => void;
   onOpenClientDetail: (id: string) => void;
   onOpenTopology: () => void;
-  onOpenFloorplan: () => void;
-  onOpenHardware: () => void;
-  onOpenRadio: () => void;
   onOpenProxy: () => void;
-  onOpenPolicy?: () => void;
   onOpenSpeed: () => void;
   onOpenDocker: () => void;
-  onOpenDrive: () => void;
   onOpenEvents: () => void;
 }
 
@@ -62,15 +55,13 @@ export function OverviewDesktop({
   wifiClients,
   activeTiles,
   topRateClients,
-  upPorts,
+  dockerAvailable,
   runningDocker,
   liveApps,
   chartSeries,
   total24hGb,
   proxySharePct,
   signalDots,
-  nvmeDrive,
-  sataDrive,
   usLatency,
   measuredWifiCount,
   strongWifiCount,
@@ -83,14 +74,9 @@ export function OverviewDesktop({
   onOpenClients,
   onOpenClientDetail,
   onOpenTopology,
-  onOpenFloorplan,
-  onOpenHardware,
-  onOpenRadio,
   onOpenProxy,
-  onOpenPolicy,
   onOpenSpeed,
   onOpenDocker,
-  onOpenDrive,
   onOpenEvents,
 }: OverviewDesktopProps) {
   return (
@@ -100,22 +86,17 @@ export function OverviewDesktop({
         sidebarTab={sidebarTab}
         onSidebarTabChange={onSidebarTabChange}
         pings={pings}
-        upPorts={upPorts}
         onlineCount={onlineClients.length}
+        dockerAvailable={dockerAvailable}
         runningDocker={runningDocker}
         total24hGb={total24hGb}
         proxySharePct={proxySharePct}
         usLatency={usLatency}
         liveApps={liveApps}
-        nvmeDrive={nvmeDrive}
-        sataDrive={sataDrive}
-        onOpenHardware={onOpenHardware}
-        onOpenRadio={onOpenRadio}
         onOpenClients={onOpenClients}
         onOpenDocker={onOpenDocker}
         onOpenProxy={onOpenProxy}
         onOpenSpeed={onOpenSpeed}
-        onOpenDrive={onOpenDrive}
         onOpenEvents={onOpenEvents}
       />
 
@@ -142,10 +123,6 @@ export function OverviewDesktop({
           onOpenClients={onOpenClients}
           onOpenClientDetail={onOpenClientDetail}
           onOpenTopology={onOpenTopology}
-          onOpenFloorplan={onOpenFloorplan}
-          onOpenRadio={onOpenRadio}
-          onOpenPolicy={onOpenPolicy}
-          onOpenEvents={onOpenEvents}
         />
       </div>
     </div>

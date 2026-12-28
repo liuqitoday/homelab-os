@@ -1,14 +1,14 @@
+import { isConsoleEntry } from "../../lib/appBase";
 import { tr } from "../../i18n/index.ts";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { keepPageFor, useDeferPageUpdate } from "../../engine/pageUpdate.ts";
+import { useDeferPageUpdate } from "../../engine/pageUpdate.ts";
 import {
   IconGlobe as Globe,
   IconLaptop as Laptop,
   IconSearch as Search,
-  IconTrash as Trash2,
 } from "./KubaiIcons";
 import type { NetworkSnapshot } from "../../types/network";
-import { deleteSpeedHistory, type LiveSpeedHistoryItem } from "../../engine/liveAdapter";
+import type { LiveSpeedHistoryItem } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, telemetryStore, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { MobileGlassHeader } from "./UniFiPrimitives";
@@ -61,7 +61,7 @@ export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Prop
   const wanIp = snap ? snap.router.wanIp : storeSlice.wanIp;
   const publicState = snap ? snap.router.publicState : storeSlice.publicState;
   const bufferbloatGrade = snap ? snap.sqm.bufferbloatGrade : storeSlice.bufferbloatGrade;
-  const has25g = snap ? snap.ports.some((p) => p.status === "up-2.5g") : storeSlice.has25g;
+  const has25g = isConsoleEntry() ? undefined : snap ? snap.ports.some((p) => p.status === "up-2.5g") : storeSlice.has25g;
 
   const compact = useCompactLayout();
   const proxyRefreshAttemptsRef = useRef(0);
@@ -137,19 +137,19 @@ export function SpeedV5({ snap, mode, modePicker, onRunningChange }: SpeedV5Prop
             icon: <Globe size={17} variant="outline" />,
             label: tr("代理链路"),
             title: tr("Mihomo 代理"),
-            subtitle: runner.proxyNodes.length > 0 ? tr("{0} 个可用节点", runner.proxyNodes.length) : tr("代理分流"),
+            subtitle: isConsoleEntry() ? "OpenClash" : runner.proxyNodes.length > 0 ? tr("{0} 个可用节点", runner.proxyNodes.length) : tr("代理分流"),
           };
 
   const targetMeta =
     mode === "wan"
       ? {
-          title: latestRun?.target ? latestRun.target.replace(/\s*\u00b7\s*/g, " / ") : tr("自动优选节点"),
-          subtitle: tr("公网多流测速"),
+          title: isConsoleEntry() ? "Cloudflare" : latestRun?.target ? latestRun.target.replace(/\s*\u00b7\s*/g, " / ") : tr("自动优选节点"),
+          subtitle: isConsoleEntry() ? tr("外网测速") : tr("公网多流测速"),
         }
       : mode === "lan"
         ? {
             title: "HomeLab",
-            subtitle: has25g ? "2.5 GbE" : "GbE",
+            subtitle: has25g == null ? tr("服务器") : has25g ? "2.5 GbE" : "GbE",
           }
         : {
             title: runner.selectedProxyNode || tr("暂无可用节点"),
@@ -239,17 +239,7 @@ export function SpeedHistory({
   const [historyFilter, setHistoryFilter] = useState<"all" | SpeedMode>("all");
   const [showAll, setShowAll] = useState(false);
   const [shareItem, setShareItem] = useState<LiveSpeedHistoryItem | null>(null);
-  const [deleteState, setDeleteState] = useState<{ armedId: string | null; error: boolean }>({
-    armedId: null,
-    error: false,
-  });
-  useDeferPageUpdate(deleteState.armedId !== null || shareItem !== null);
-
-  useEffect(() => {
-    if (!deleteState.armedId) return;
-    const t = window.setTimeout(() => setDeleteState((prev) => ({ ...prev, armedId: null })), 5000);
-    return () => window.clearTimeout(t);
-  }, [deleteState.armedId]);
+  useDeferPageUpdate(shareItem !== null);
 
   const filteredHistory = useMemo(
     () => (historyFilter === "all" ? history : history.filter((h) => h.type === historyFilter)),
@@ -257,35 +247,7 @@ export function SpeedHistory({
   );
   const visibleHistory = showAll ? filteredHistory : filteredHistory.slice(0, 12);
 
-  const rows = visibleHistory.map((item) => {
-    const armed = deleteState.armedId === item.id;
-    const deleteControl = (
-      <button
-        type="button"
-        aria-label={armed ? tr("确认删除") : tr("删除记录")}
-        onClick={async (e) => {
-          e.stopPropagation();
-          setDeleteState((prev) => ({ ...prev, error: false }));
-          if (!armed) {
-            setDeleteState({ armedId: item.id, error: false });
-            return;
-          }
-          setDeleteState({ armedId: null, error: false });
-          const result = await keepPageFor(deleteSpeedHistory(item.id));
-          if (result.ok) await reload();
-          else setDeleteState((prev) => ({ ...prev, error: true }));
-        }}
-        className={`inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center whitespace-nowrap rounded-[var(--u5-r-xs)] px-2 text-[length:var(--u5-fs-sm)] md:min-h-8 md:min-w-8 ${
-          armed
-            ? "bg-[var(--u5-bad-soft)] text-[var(--u5-bad)]"
-            : "text-[var(--u5-ink-3)] hover:bg-[var(--u5-bad-soft)] hover:text-[var(--u5-bad)]"
-        }`}
-      >
-        {armed ? tr("确认删除") : <Trash2 size={14} />}
-      </button>
-    );
-    return { item, deleteControl };
-  });
+  const rows = visibleHistory.map((item) => ({ item }));
 
   const fallbackLatest = useMemo(
     () =>
@@ -301,7 +263,6 @@ export function SpeedHistory({
       panelId={panelId}
       open={open}
       onToggleOpen={() => {
-        setDeleteState({ armedId: null, error: false });
         setOpen((v) => !v);
       }}
       loading={loading}
@@ -311,10 +272,8 @@ export function SpeedHistory({
       latestSummary={summaryItem}
       historyFilter={historyFilter}
       onFilterChange={(filter) => {
-        setDeleteState((prev) => ({ ...prev, armedId: null }));
         setHistoryFilter(filter);
       }}
-      deleteError={deleteState.error}
       reload={reload}
       compact={compact}
       rows={rows}
