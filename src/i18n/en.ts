@@ -1,5 +1,11 @@
 /** English UI text, keyed by the Chinese source passed to tr(). Grouped by the file that uses a text first. */
 export const EN: Record<string, string> = {
+  "静态 IP": "Static IP",
+  "{0} 已连接": "{0} connected",
+  "全部不低于 -65 dBm": "All at or above -65 dBm",
+  "{0} 部分采样": "{0} partial sample",
+  "{0} 良好": "{0} good",
+  "90 天观测重拨 {0}": "Observed reconnects (90d): {0}",
   "服务器概览": "Server overview",
   "存储": "Storage",
   "docker 容器 存储": "docker containers storage",
@@ -1170,7 +1176,6 @@ export const EN: Record<string, string> = {
   "HTTPS 自动证书反代 (Cloudflare DNS-01)": "HTTPS reverse proxy with auto certificates (Cloudflare DNS-01)",
   "智能家居中枢 (米家 / HomeKit)": "Smart home hub (Mijia / HomeKit)",
   "网盘聚合与 WebDAV (Infuse)": "Cloud drive aggregator & WebDAV (Infuse)",
-  "WAN 未拨号": "WAN not connected",
   "未启动 (Nikki 已停止)": "Not running (Nikki stopped)",
   "随 Nikki 代理分流": "Follows Nikki proxy routing",
   // engine/normalize/clientsAndPorts.ts
@@ -1223,8 +1228,6 @@ export const EN: Record<string, string> = {
   "主路由有线": "Main router, wired",
   "{0} 等 {1} 台": "{0} and others, {1} total",
   // engine/normalize/mergeTelemetry.ts
-  "WAN (在线)": "WAN (online)",
-  "PPPoE 已拨号 / 桥接直通": "PPPoE connected / bridged",
   "宿主机实时运行中": "Running live on the host",
   "已开机自启，当前停止": "Starts at boot, now stopped",
   "已关闭": "Turned off",
@@ -1735,7 +1738,6 @@ export const EN: Record<string, string> = {
   "偏弱 {0}": "Fair {0}",
   "临界 {0}": "Poor {0}",
   "弱信号终端 (<-65 dBm)": "Weak clients (<-65 dBm)",
-  "全部优于 -65 dBm": "All better than -65 dBm",
   // features/hardware/HardwareSpecsCard.tsx
   "CPU 封装": "CPU package",
   "主板温度": "Board temperature",
@@ -1824,8 +1826,6 @@ export const EN: Record<string, string> = {
   "查看全部": "View all",
   "ISP 健康": "ISP health",
   "无线覆盖": "Wireless coverage",
-  "5G 良好": "5G good",
-  "5G {0} 台弱信号": "5G: {0} weak {0|client|clients}",
   "规则": "Rule",
   "全局": "Global",
   "网关负载与温控": "Gateway load & thermals",
@@ -1858,7 +1858,6 @@ export const EN: Record<string, string> = {
   "({0}% 代理)": "({0}% proxy)",
   "峰值带宽": "Peak bandwidth",
   "24h 线路健康": "24h line health",
-  "重拨 {0}": "Reconnected {0}",
   "{0} 次": "{0} {0|time|times}",
   "智能分流托管": "Autopilot",
   "托管中": "Managed",

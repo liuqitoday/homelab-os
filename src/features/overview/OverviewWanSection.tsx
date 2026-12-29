@@ -295,12 +295,12 @@ export function OverviewWanSection({
           <div className="flex flex-col text-[length:var(--u5-fs-sm)]">
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">WAN IPv4</span>
-              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">{snap.router.wanIp || "-"}</span>
+              <span className="u5-mono truncate text-right font-medium text-[var(--u5-ink)]">{snap.router.wanIp || "—"}</span>
             </div>
             <div className="flex items-center justify-between gap-3 py-[3px]">
               <span className="shrink-0 whitespace-nowrap text-[var(--u5-ink-2)]">{tr("IPv6 前缀")}</span>
               <span className="u5-mono truncate text-right text-[length:var(--u5-fs-xs)] font-medium text-[var(--u5-ink)]">
-                {snap.router.wanAddress?.ipv6Prefix || "-"}
+                {snap.router.wanAddress?.ipv6Prefix || "—"}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3 py-[3px]">
@@ -412,7 +412,7 @@ export function OverviewWanSection({
               </span>
             </span>
             <span className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-              {tr("重拨 {0}", typeof snap.router.wanAddress?.redials === "number" ? tr("{0} 次", snap.router.wanAddress.redials) : "—")}
+              {tr("90 天观测重拨 {0}", typeof snap.router.wanAddress?.redials === "number" ? tr("{0} 次", snap.router.wanAddress.redials) : "—")}
             </span>
           </div>
           <IspHealthBar timeline={snap.ispTimeline} />

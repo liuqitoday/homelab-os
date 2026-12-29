@@ -215,7 +215,7 @@ export function OverviewV5(props: OverviewV5Props) {
   const signalDots = useMemo(
     () =>
       bandClients
-        .filter((c) => typeof c.signalDbm === "number" && c.signalDbm < 0)
+        .filter((c) => classifyWifiRssi(c.signalDbm) !== "unknown")
         .slice(0, 14)
         .map((c) => {
           const dbm = Math.max(-90, Math.min(-30, c.signalDbm ?? -60));
@@ -241,7 +241,7 @@ export function OverviewV5(props: OverviewV5Props) {
 
   const usLatency = snap.usNodes[0]?.latencyMs;
   const measured = useMemo(
-    () => bandClients.filter((c) => typeof c.signalDbm === "number" && c.signalDbm < 0),
+    () => bandClients.filter((c) => classifyWifiRssi(c.signalDbm) !== "unknown"),
     [bandClients],
   );
   const strongWifiCount = measured.filter((c) => {
@@ -256,7 +256,7 @@ export function OverviewV5(props: OverviewV5Props) {
     ...props, snap, pings, activeTiles, dockerAvailable, runningDocker, chartSeries, total24hGb, proxySharePct,
     signalDots, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
   };
-  if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} />;
+  if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} wifiBand={wifiBand} partialSignal={measured.length < bandClients.length} />;
   return (
     <OverviewDesktop
       {...shared}
@@ -265,7 +265,7 @@ export function OverviewV5(props: OverviewV5Props) {
       wifiBand={wifiBand}
       onWifiBandChange={setWifiBand}
       onlineClients={onlineClients}
-      wifiClients={wifiClients}
+      wifiClients={bandClients}
       topRateClients={topRateClients}
       liveApps={liveApps}
       measuredWifiCount={measured.length}

@@ -104,13 +104,11 @@ export function mergeLiveTelemetry(
 
   const wanOnline = typeof sys.wanOnline === "boolean" ? sys.wanOnline : undefined;
   const wanIpStr = typeof sys.wanIp === "string" && sys.wanIp ? sys.wanIp : undefined;
-  const wanLabel = wanIpStr
-    ? `WAN (PPPoE) / ${wanIpStr}`
-    : wanOnline
-      ? tr("WAN (在线)")
-      : sys.wanOnline === false
-        ? tr("WAN 未拨号")
-        : "WAN";
+  const protocol = sys.wanProtocol === "pppoe" ? "PPPoE"
+    : sys.wanProtocol === "dhcp" ? "DHCP"
+      : sys.wanProtocol === "static" ? tr("静态 IP")
+        : sys.wanProtocol === "dhcpv6" ? "DHCPv6" : undefined;
+  const wanLabel = protocol ? "WAN (" + protocol + ")" : "WAN";
 
   const tailscaleRaw =
     live?.tailscale && typeof live.tailscale === "object" && !Array.isArray(live.tailscale)
@@ -147,18 +145,18 @@ export function mergeLiveTelemetry(
     wan1LatencyMs: latMs,
     carrierHopMs: finiteNum(sys.wanHopMs),
     wanIp: wanIpStr,
-    wanAddress: wanIpStr ? sys.wanAddress : undefined,
+    wanAddress: sys.wanAddress,
     ispName: wanLabel,
     ispDisplay: typeof sys.wanIsp === "string" && sys.wanIsp ? sys.wanIsp : undefined,
     ispAsn: typeof sys.wanAsn === "string" && sys.wanAsn ? sys.wanAsn : undefined,
     ispCarrierId: sys.wanCarrierId || undefined,
     publicState:
       wanOnline === true
-        ? wanIpStr
-          ? tr("PPPoE 已拨号 / 桥接直通")
+        ? protocol
+          ? tr("{0} 已连接", protocol)
           : tr("在线")
         : wanOnline === false
-          ? tr("WAN 未拨号")
+          ? tr("WAN 未连接")
           : "—",
   };
   const nextRouter = reuseObjectIfEqual(base.router, nextRouterRaw, 4);

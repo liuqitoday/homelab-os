@@ -746,3 +746,14 @@ func TestRadiosAndPingsOmitUnknownFields(t *testing.T) {
 		t.Fatalf("real ping observations were not mapped: %#v", pings)
 	}
 }
+
+func TestNetifdAndReachabilityStaySeparate(t *testing.T) {
+	state := observe.State{WANProbed: true, InternetOnline: boolv(true), InternetMS: float(3)}
+	if got := system(state, observe.Config{}); got.WANOnline != nil || got.InternetOnline == nil || !*got.InternetOnline {
+		t.Fatal("ping was substituted for netifd")
+	}
+	state.WANStatus = &observe.WANStatus{Protocol: "dhcp", Up: false}
+	if got := system(state, observe.Config{}); got.WANOnline == nil || *got.WANOnline || got.WANProtocol != "dhcp" {
+		t.Fatal("explicit offline indication lost")
+	}
+}

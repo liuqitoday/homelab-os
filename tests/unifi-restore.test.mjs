@@ -29,6 +29,41 @@ test.before(async () => {
 });
 test.after(() => { delete globalThis.localStorage; return vite.close(); });
 
+test("LAN history preserves real bytes within the sample limit, including the short tail", async () => {
+  const { createRateSampler } = await vite.ssrLoadModule("/src/features/speed/speedCurve.ts");
+  const bytes = 2 * 1024 * 1024;
+  for (const speed of [50, 940, 2500, 9400]) {
+    const step = bytes * 8 / 1000 / speed;
+    const take = createRateSampler(0);
+    const samples = [];
+    const chunks = Math.ceil(3000 / step);
+    for (let i = 1; i <= chunks; i++) {
+      const sample = take(i * step, bytes);
+      if (sample) samples.push(sample);
+    }
+    const tail = take(chunks * step, 0, true);
+    if (tail) samples.push(tail);
+    assert.equal(samples.at(-1).ms, Math.round(chunks * step));
+    assert.ok(samples.length <= 31 && samples.length > 1);
+    assert.ok(samples.every((s, i) => s.mbps === speed && (!i || s.ms > samples[i - 1].ms)));
+    assert.equal(take(4000, 0, true), null);
+  }
+});
+
+test("radio health requires actual signal coverage and keeps measured warnings", async () => {
+  const { HardwareRadioSection } = await vite.ssrLoadModule("/src/features/hardware/HardwareRadioSection.tsx");
+  const view = (...signals) => render(HardwareRadioSection, {
+    snap: { ...createLiveBaseSnapshot(), clients: signals.map((signalDbm, i) => ({
+      id: String(i), name: "Tablet", kind: "tablet", online: true, band: "5g", signalDbm,
+    })) }, compact: false, onSelectClient() {},
+  });
+  assert.match(view(undefined, 0), /暂无信号样本/);
+  assert.doesNotMatch(view(undefined, 0), /优秀|弱信号 0|全部不低于/);
+  assert.match(view(-45, undefined), /部分采样/);
+  assert.match(view(-66, undefined), /需关注/);
+  assert.match(view(-65, -47), /全部不低于/);
+});
+
 test("compact tree geometry and fit work on both axes including a very wide or tall tree", async () => {
   const {phoneTree, fitTree} = await vite.ssrLoadModule("/src/components/observe/topologyLayout.ts");
   for (const vertical of [true, false]) {

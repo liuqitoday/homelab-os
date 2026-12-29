@@ -39,6 +39,8 @@ export interface OverviewMobileProps {
   total24hGb: number | undefined;
   proxySharePct: number | undefined;
   signalDots: SignalDot[];
+  partialSignal: boolean;
+  wifiBand: string;
   usLatency: number | undefined;
   weakWifiCount: number;
   clientVolume: (c: ClientDevice) => number;
@@ -62,6 +64,8 @@ export function OverviewMobile({
   total24hGb,
   proxySharePct,
   signalDots,
+  partialSignal,
+  wifiBand,
   usLatency,
   weakWifiCount,
   clientVolume,
@@ -204,6 +208,10 @@ export function OverviewMobile({
           </span>
         </div>
 
+        <div className="flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)]">
+          <span className="shrink-0 text-[var(--u5-ink-2)]">{tr("IPv6 前缀")}</span>
+          <span className="u5-mono truncate">{snap.router.wanAddress?.ipv6Prefix || "—"}</span>
+        </div>
         <IspHealthBar timeline={snap.ispTimeline} />
 
         <VendorLatencyGrid
@@ -219,7 +227,7 @@ export function OverviewMobile({
             <span className="text-[length:var(--u5-fs-lg)] font-semibold text-[var(--u5-ink)]">{tr("无线覆盖")}</span>
             <span
               className={`text-[length:var(--u5-fs-sm)] font-medium ${
-                signalDots.length === 0
+                signalDots.length === 0 || (partialSignal && weakWifiCount === 0)
                   ? "text-[var(--u5-ink-3)]"
                   : weakWifiCount === 0
                     ? "text-[var(--u5-ok)]"
@@ -229,8 +237,8 @@ export function OverviewMobile({
               {signalDots.length === 0
                 ? "—"
                 : weakWifiCount === 0
-                  ? tr("5G 良好")
-                  : tr("5G {0} 台弱信号", weakWifiCount)}
+                  ? partialSignal ? tr("{0} 部分采样", wifiBand) : tr("{0} 良好", wifiBand)
+                  : tr("{0} {1} 台弱信号", wifiBand, weakWifiCount)}
             </span>
           </div>
         </div>

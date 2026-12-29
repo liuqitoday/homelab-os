@@ -130,6 +130,12 @@ func main() {
 		return
 	}
 	monitor := observe.NewMonitor(cfg.Sources, names)
+	if cfg.Sources.Gateway.Address != "" {
+		monitor.WANHistory, e = observe.NewWANHistory(db)
+		if e != nil {
+			log.Print("WAN history unavailable")
+		}
+	}
 	if cfg.Sources.OpenClash.URL != "" {
 		monitor.Analytics, e = observe.NewAnalytics(db, cfg.Database, cfg.Sources.OpenClash.CountryDB, cfg.RetentionDays)
 		if e != nil {
@@ -140,6 +146,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go monitor.Run(ctx, db, cidrs, cfg.RetentionDays)
+	go monitor.Analytics.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)

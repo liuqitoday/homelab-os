@@ -30,18 +30,27 @@ type RateSample struct {
 	Down float64 `json:"down"`
 }
 
+type WANAddress struct {
+	IPv6Prefix string `json:"ipv6Prefix,omitempty"`
+	Redials    *int   `json:"redials,omitempty"`
+}
+
 type System struct {
-	Host         string   `json:"host"`
-	OSVersion    string   `json:"osVersion"`
-	CPUPercent   *float64 `json:"cpuPct,omitempty"`
-	MemUsedGB    *float64 `json:"memUsedGb,omitempty"`
-	MemTotalGB   *float64 `json:"memTotalGb,omitempty"`
-	TemperatureC *float64 `json:"tempC,omitempty"`
-	Load1        *float64 `json:"load1,omitempty"`
-	LANIP        string   `json:"lanIp,omitempty"`
-	WANOnline    *bool    `json:"wanOnline"`
-	WANLatency   *float64 `json:"wanLatencyMs,omitempty"`
-	WANHop       *float64 `json:"wanHopMs,omitempty"`
+	WANIP          string      `json:"wanIp,omitempty"`
+	WANProtocol    string      `json:"wanProtocol,omitempty"`
+	WANAddress     *WANAddress `json:"wanAddress,omitempty"`
+	InternetOnline *bool       `json:"internetOnline,omitempty"`
+	Host           string      `json:"host"`
+	OSVersion      string      `json:"osVersion"`
+	CPUPercent     *float64    `json:"cpuPct,omitempty"`
+	MemUsedGB      *float64    `json:"memUsedGb,omitempty"`
+	MemTotalGB     *float64    `json:"memTotalGb,omitempty"`
+	TemperatureC   *float64    `json:"tempC,omitempty"`
+	Load1          *float64    `json:"load1,omitempty"`
+	LANIP          string      `json:"lanIp,omitempty"`
+	WANOnline      *bool       `json:"wanOnline"`
+	WANLatency     *float64    `json:"wanLatencyMs,omitempty"`
+	WANHop         *float64    `json:"wanHopMs,omitempty"`
 }
 
 // Port carries only observed interface rates. Negotiated link speed,
@@ -277,10 +286,20 @@ func system(state observe.State, cfg observe.Config) System {
 	}
 	out.WANLatency = state.InternetMS
 	out.WANHop = state.GatewayMS
-	if state.InternetOnline != nil {
+	out.InternetOnline = state.InternetOnline
+	if w := state.WANStatus; w != nil {
+		out.WANOnline = &w.Up
+		out.WANProtocol = w.Protocol
+		if w.Up {
+			out.WANIP = w.IPv4
+			if w.Prefix != "" || w.Redials != nil {
+				out.WANAddress = &WANAddress{IPv6Prefix: w.Prefix, Redials: w.Redials}
+			}
+		}
+	} else if !state.WANProbed && state.InternetOnline != nil {
 		online := *state.InternetOnline
 		out.WANOnline = &online
-	} else if state.InternetMS != nil {
+	} else if !state.WANProbed && state.InternetMS != nil {
 		online := true
 		out.WANOnline = &online
 	}

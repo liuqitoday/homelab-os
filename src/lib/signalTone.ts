@@ -23,7 +23,7 @@ export const WIFI_GOOD_DBM = -65;
 export const WIFI_FAIR_DBM = -72;
 
 export function classifyWifiRssi(rssi: number | null | undefined): SignalTier {
-  if (typeof rssi !== "number" || !Number.isFinite(rssi) || rssi === 0) return "unknown";
+  if (typeof rssi !== "number" || !Number.isFinite(rssi) || rssi >= 0) return "unknown";
   if (rssi >= WIFI_EXCELLENT_DBM) return "excellent";
   if (rssi >= WIFI_GOOD_DBM) return "good";
   if (rssi >= WIFI_FAIR_DBM) return "fair";

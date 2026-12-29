@@ -185,7 +185,12 @@ test('wanOnline keeps measured booleans, leaves invalid observations unknown, an
     disks: [],
   }, true);
   assert.equal(measuredOffline.wanOnline, false);
-  assert.equal(measuredOffline.router.publicState, "WAN 未拨号");
+  assert.equal(measuredOffline.router.publicState, "WAN 未连接");
+  assert.equal(s1.router.ispName, "WAN", "an IPv4 address alone does not imply PPPoE");
+  const dhcp = mergeLiveTelemetry(s1, {system:{wanProtocol:"dhcp",wanOnline:true,wanAddress:{ipv6Prefix:"2001:db8::/56"}},ports:[],clients:[],docker:[],disks:[]});
+  assert.equal(dhcp.router.ispName, "WAN (DHCP)");
+  assert.equal(dhcp.router.wanAddress.ipv6Prefix, "2001:db8::/56");
+  assert.equal(dhcp.router.wanAddress.redials, undefined);
   assert.equal(mergeLiveTelemetry(s1, { system: { wanOnline: true, wanLatencyMs: 5.2, wanHopMs: 3.2 }, ports: [], clients: [], docker: [], disks: [] }).router.carrierHopMs, 3.2);
 
   // Sample 2 has missing/non-finite bytes -> must output 0 and NOT poison baseline with 0

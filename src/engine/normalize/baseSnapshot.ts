@@ -194,6 +194,7 @@ export interface LiveTelemetryPayload {
     hardwareIo?: HardwareIOTelemetry;
     load1?: number;
     wanIp?: string;
+    wanProtocol?: string;
     wanAddress?: NetworkSnapshot["router"]["wanAddress"];
     wanIsp?: string;
     wanAsn?: string;
@@ -504,8 +505,8 @@ export function createLiveBaseSnapshot(): NetworkSnapshot {
       wan1UpMbps: undefined,
       wan1LatencyMs: undefined,
       wan2LatencyMs: undefined,
-      ispName: "WAN (PPPoE)",
-      publicState: tr("WAN 未拨号"),
+      ispName: "WAN",
+      publicState: "—",
     },
     apNodes: [],
     mihomo: {

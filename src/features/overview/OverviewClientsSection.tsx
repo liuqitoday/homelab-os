@@ -198,18 +198,19 @@ export function OverviewClientsSection({
     { key: "warn", count: mediumWifiCount, cls: "bg-[var(--u5-warn)]" },
     { key: "bad", count: criticalWifiCount, cls: "bg-[var(--u5-bad)]" },
   ].filter((seg) => seg.count > 0);
+  const completeSignal = measuredWifiCount > 0 && measuredWifiCount === wifiClients.length;
   const bandStatusCls =
     criticalWifiCount > 0
       ? "text-[var(--u5-bad)]"
       : weakWifiCount > 0
         ? "text-[var(--u5-warn)]"
-        : "text-[var(--u5-ok)]";
+        : completeSignal ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]";
   const bandStatusText =
     measuredWifiCount === 0
       ? tr("{0} 暂无采样", wifiBand)
       : weakWifiCount > 0
         ? tr("{0} {1} 台弱信号", wifiBand, weakWifiCount)
-        : tr("{0} 覆盖良好", wifiBand);
+        : completeSignal ? tr("{0} 覆盖良好", wifiBand) : tr("{0} 部分采样", wifiBand);
 
   const activeNameCounts = new Map<string, number>();
   for (const c of activeTiles) {
@@ -323,7 +324,7 @@ export function OverviewClientsSection({
                   ? tr("暂无信号样本")
                   : weakWifiCount > 0
                     ? tr("{0} 台弱信号 (<-65 dBm)", weakWifiCount)
-                    : tr("本频段覆盖良好")}
+                    : completeSignal ? tr("本频段覆盖良好") : tr("部分采样")}
               </span>
             </div>
           </div>

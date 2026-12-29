@@ -62,9 +62,27 @@ const (
 var commands = map[probe]string{
 	archive:    "nlbw -c csv",
 	interfaces: "cat /proc/net/dev",
-	clients:    `set -e; cat /tmp/dhcp.leases; echo __NEIGH__ && ip neigh && echo __HEALTH__ && cat /proc/loadavg /proc/meminfo /proc/stat; cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || :`,
-	firewall:   `nft list chain inet fw4 forward_lan && echo __IPTV__ && if pidof rtp2httpd >/dev/null; then echo running; else echo stopped; fi`,
-	wireless:   `echo __BOARD__; ubus call system board 2>/dev/null || :; echo __IWINFO__; iwinfo 2>/dev/null || :; echo __STATIONS__; for radio in wl0 wl1 wl5 wl9 wl13 wl14 wl15 wl16 wl17 wl18 wl19; do echo "__IF__ $radio"; iwinfo "$radio" assoclist 2>/dev/null || :; done; echo __UPTIME__; cat /proc/uptime 2>/dev/null || :; echo __HEALTH__; cat /proc/loadavg /proc/meminfo /proc/stat; cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || :`,
+	clients: `set -e
+cat /tmp/dhcp.leases 2>/dev/null || echo __LEASE_ERROR__
+echo __NEIGH__
+ip neigh || echo __LEASE_ERROR__
+echo __HEALTH__
+cat /proc/loadavg /proc/meminfo /proc/stat
+cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || :
+links() { ip -o link show | awk -F': ' '{sub(/@.*/,"",$2); print $1,$2}'; }
+echo __WAN__
+cat /proc/sys/kernel/random/boot_id 2>/dev/null || :
+links
+echo __WAN4__
+ubus call network.interface.wan status 2>/dev/null || :
+echo __WAN6__
+ubus call network.interface.wan_6 status 2>/dev/null || :
+echo __WAN6__
+ubus call network.interface.wan6 status 2>/dev/null || :
+echo __LINKS__
+links`,
+	firewall: `nft list chain inet fw4 forward_lan && echo __IPTV__ && if pidof rtp2httpd >/dev/null; then echo running; else echo stopped; fi`,
+	wireless: `echo __BOARD__; ubus call system board 2>/dev/null || :; echo __IWINFO__; iwinfo 2>/dev/null || :; echo __STATIONS__; for radio in wl0 wl1 wl5 wl9 wl13 wl14 wl15 wl16 wl17 wl18 wl19; do echo "__IF__ $radio"; iwinfo "$radio" assoclist 2>/dev/null || :; done; echo __UPTIME__; cat /proc/uptime 2>/dev/null || :; echo __HEALTH__; cat /proc/loadavg /proc/meminfo /proc/stat; cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || :`,
 }
 
 var probeSlots = map[probe]string{

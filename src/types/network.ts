@@ -483,10 +483,10 @@ export interface NetworkSnapshot {
     wanIp?: string;
     wanAddress?: {
       ipv6Prefix?: string;
-      since: number;
-      redials: number;
-      ipv4Changes: number;
-      prefixChanges: number;
+      since?: number;
+      redials?: number;
+      ipv4Changes?: number;
+      prefixChanges?: number;
     };
     wan1DownMbps?: number;
     wan1UpMbps?: number;

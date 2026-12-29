@@ -3,6 +3,7 @@ package observe
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,14 +26,19 @@ func TestArchiveIdleDayWakeAndFailure(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		start := time.Now()
-		var calls []time.Time
+		var mu sync.Mutex
+		var recorded []time.Time
+		snapshot := func() []time.Time { mu.Lock(); defer mu.Unlock(); return append([]time.Time(nil), recorded...) }
 		go m.runArchive(ctx, start, func(at time.Time) error {
-			calls = append(calls, at)
+			mu.Lock()
+			recorded = append(recorded, at)
+			mu.Unlock()
 			return errors.New("gateway offline")
 		})
 		synctest.Wait()
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
+		calls := snapshot()
 		if len(calls) != 24 {
 			t.Fatalf("idle probes = %d", len(calls))
 		}
@@ -48,7 +54,7 @@ func TestArchiveIdleDayWakeAndFailure(t *testing.T) {
 		stop()
 		m.Read(stopped)
 		synctest.Wait()
-		if len(calls) != 24 {
+		if len(snapshot()) != 24 {
 			t.Fatal("auxiliary or canceled request woke archive")
 		}
 		wake := func() {
@@ -60,22 +66,22 @@ func TestArchiveIdleDayWakeAndFailure(t *testing.T) {
 		wake()
 		time.Sleep(299 * time.Second)
 		wake()
-		if len(calls) != 25 {
+		if calls := snapshot(); len(calls) != 25 {
 			t.Fatalf("failed probe burst: %d", len(calls))
 		}
 		time.Sleep(time.Second)
 		wake()
-		if len(calls) != 26 {
+		if len(snapshot()) != 26 {
 			t.Fatal("didn't resume after five minutes")
 		}
 		time.Sleep(32 * time.Minute)
 		wake()
-		if len(calls) != 26 {
+		if len(snapshot()) != 26 {
 			t.Fatal("duplicate probe immediately before hour")
 		}
 		time.Sleep(2 * time.Minute)
 		synctest.Wait()
-		if len(calls) != 27 || calls[26].Sub(start) != 25*time.Hour {
+		if calls := snapshot(); len(calls) != 27 || calls[26].Sub(start) != 25*time.Hour {
 			t.Fatalf("idle did not resume on the hour: %v", calls)
 		}
 	})

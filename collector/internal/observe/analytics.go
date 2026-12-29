@@ -17,7 +17,7 @@ import (
 type Analytics struct {
 	db        *sql.DB
 	reader    *sql.DB
-	countries *mmdb.Reader
+	countries countryDB
 	retention int64
 }
 
@@ -39,12 +39,7 @@ func NewAnalytics(db *sql.DB, path, file string, days int) (*Analytics, error) {
 		}
 		a.reader.SetMaxOpenConns(1)
 	}
-	if file != "" {
-		a.countries, err = mmdb.Open(file)
-		if err != nil {
-			log.Print("offline country database unavailable")
-		}
-	}
+	a.countries.path = file
 	return a, nil
 }
 
@@ -54,8 +49,8 @@ var excluded = []netip.Prefix{
 	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("64:ff9b::/96"),
 }
 
-func (a *Analytics) country(ip netip.Addr) string {
-	if a.countries == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
+func country(reader *mmdb.Reader, ip netip.Addr) string {
+	if reader == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.Zone() != "" {
 		return ""
 	}
 	for _, p := range excluded {
@@ -63,7 +58,10 @@ func (a *Analytics) country(ip netip.Addr) string {
 			return ""
 		}
 	}
-	row := a.countries.Lookup(ip)
+	return countryCode(reader.Lookup(ip))
+}
+
+func countryCode(row mmdb.Result) string {
 	if !row.Found() || row.Err() != nil {
 		return ""
 	}
@@ -99,6 +97,7 @@ func (a *Analytics) record(ctx context.Context, prev, cur *proxyTrafficSnapshot,
 			}
 		}
 	}
+	reader := a.countries.current.Load()
 	var pending []string
 	batch := map[usageKey]usage{}
 	measured := len(cur.connections) == 0 && len(prev.connections) == 0
@@ -117,7 +116,7 @@ func (a *Analytics) record(ctx context.Context, prev, cur *proxyTrafficSnapshot,
 		if _, e := netip.ParseAddr(domain); e == nil || strings.ContainsAny(domain, " /:@?#") {
 			domain = ""
 		}
-		k := usageKey{a.country(c.ip), c.isProxy, domain, c.rule, c.exit, byIP[c.source]}
+		k := usageKey{country(reader, c.ip), c.isProxy, domain, c.rule, c.exit, byIP[c.source]}
 		v := batch[k]
 		v.up += up
 		v.down += down

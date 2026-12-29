@@ -14,6 +14,8 @@ import (
 )
 
 type State struct {
+	WANProbed      bool         `json:"-"`
+	WANStatus      *WANStatus   `json:"-"`
 	At             int64        `json:"at"`
 	WAN            *Rate        `json:"wan"`
 	Physical       *Rate        `json:"physical"`
@@ -39,6 +41,7 @@ type State struct {
 	Containers     []Container  `json:"containers"`
 }
 type Monitor struct {
+	WANHistory  *WANHistory
 	Config      Config
 	Names       traffic.Names
 	mu          sync.Mutex
@@ -179,20 +182,26 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 		wg.Add(1)
 		go func() { defer wg.Done(); fn() }()
 	}
+	oldWAN := s.WANStatus
+	var newCounters [4]*counters
+	var countersRead, gatewayRead bool
 	run(0, 5, func() {
 		body, err := c.Gateway.read(ctx, interfaces)
 		at := time.Now()
+		countersRead = true
+		if err == nil {
+			for j, iface := range []string{c.Interfaces.WAN, c.Interfaces.Physical, c.Interfaces.LAN, c.Interfaces.IPTV} {
+				newCounters[j] = netdev(string(body), iface, at)
+			}
+		}
+	})
+	applyRates := func() {
 		i := c.Interfaces
 		targets := []**Rate{&s.WAN, &s.Physical, &s.LAN, &s.IPTV}
 
-		for j, iface := range []string{i.WAN, i.Physical, i.LAN, i.IPTV} {
-			var curr *counters
-			if err == nil {
-				curr = netdev(string(body), iface, at)
-			}
+		for j, curr := range newCounters {
 			*targets[j] = rate(m.previous[j], curr)
 			m.previous[j] = curr
-
 		}
 		missing := 0
 		if s.At != 0 {
@@ -208,18 +217,21 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 			s.PhysicalSeries = appendRateHistory(s.PhysicalSeries, s.Physical, missing)
 		}
 		s.At = now.Unix()
-
-	})
+	}
 	run(gatewayProbe, 30, func() {
 		old := s.Gateway
 		s.Gateway = nil
 		m.leased = nil
 		s.ClientsOK = false
 		body, _ := c.Gateway.read(ctx, clients)
-		data, h, ok := strings.Cut(string(body), "__HEALTH__")
+		gatewayRead = true
+		s.WANProbed = true
+		head, wan, _ := strings.Cut(string(body), "__WAN__")
+		s.WANStatus = parseWAN(wan)
+		data, h, ok := strings.Cut(head, "__HEALTH__")
 		if ok {
 			leases := leases(data, now)
-			if leases != nil {
+			if leases != nil && !strings.Contains(data, "__LEASE_ERROR__") {
 				m.leased = leases
 				s.ClientsOK = true
 			}
@@ -302,6 +314,27 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 		s.Containers, m.dockerPrevious = containerRates(readDocker(ctx, c), m.dockerPrevious, c.ContainerLinks)
 	})
 	wg.Wait()
+	if gatewayRead {
+		if changedLink(oldWAN, s.WANStatus) {
+			if !countersRead {
+				s.Series = appendRateHistory(s.Series, nil, 0)
+				if len(s.PhysicalSeries) > 0 {
+					s.PhysicalSeries = appendRateHistory(s.PhysicalSeries, nil, 0)
+				}
+			}
+			m.previous[0], m.previous[1] = nil, nil
+			s.WAN, s.Physical = nil, nil
+		}
+		if m.WANHistory != nil && s.WANStatus != nil {
+			m.WANHistory.observe(ctx, now, s.WANStatus)
+		}
+	}
+	if countersRead {
+		if s.WANStatus != nil && !s.WANStatus.Up {
+			newCounters[0], newCounters[1] = nil, nil
+		}
+		applyRates()
+	}
 	m.merge()
 	if m.Analytics != nil && cur != nil {
 		m.Analytics.record(ctx, prev, cur, s.Clients)
