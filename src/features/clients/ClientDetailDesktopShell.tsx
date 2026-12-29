@@ -62,7 +62,7 @@ export function ClientDetailDesktopShell({
                     : "bg-[var(--u5-subtle)] text-[var(--u5-ink-3)]"
                 }`}
               >
-                {client.online ? tr("在线") : tr("离线")}
+                {client.presenceUnknown ? tr("未知") : client.online ? tr("在线") : tr("离线")}
               </span>
               <span className="u5-badge bg-[var(--u5-subtle)] text-[var(--u5-ink-2)]">
                 {bandLabel}

@@ -412,7 +412,7 @@ export function OverviewClientsSection({
         <div className="flex items-center justify-between">
           <span className="text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">{tr("实时高流量终端")}</span>
           <button type="button" onClick={onOpenClients} className="text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-blue)] hover:underline">
-            {tr("全部 {0} 台终端 >", onlineClients.length)}
+            {tr("全部 {0} 台终端 >", snap.sources?.gateway && snap.sources.gateway.status !== "ok" && !onlineClients.length ? "—" : onlineClients.length)}
           </button>
         </div>
         <table className="u5-table w-full table-fixed">
@@ -495,7 +495,7 @@ export function MobileActiveClientsSection({
   onOpenClientDetail,
 }: {
   activeTiles: ClientDevice[];
-  onlineCount: number;
+  onlineCount: number | string;
   clientVolume: (c: ClientDevice) => number;
   volumeText: (c: ClientDevice) => string;
   onOpenClients: () => void;

@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -323,4 +324,18 @@ func ListDates(db *sql.DB) ([]string, error) {
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// Read reports through the WAL, independently of the sole writer.
+func OpenReader(path string) (*sql.DB, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	uri := (&url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&_pragma=busy_timeout(1000)"}).String()
+	db, err := sql.Open("sqlite", uri)
+	if err == nil {
+		db.SetMaxOpenConns(2)
+	}
+	return db, err
 }

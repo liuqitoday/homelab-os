@@ -94,7 +94,7 @@ export interface TopologyEvent {
   mac: string;
   ip?: string;
   name: string;
-  kind: "online" | "offline" | "roam" | "ip_change";
+  kind: "online" | "offline" | "roam" | "ip_change" | "observed";
   detail: string;
   uplink?: string;
   ssid?: string;

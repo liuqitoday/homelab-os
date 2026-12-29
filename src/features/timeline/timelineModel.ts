@@ -51,7 +51,7 @@ export function shiftDay(start: number, days: number): number {
 }
 
 export function groupOf(e: TimelineEntry): TimelineGroup {
-  if (e.client) return e.client.kind === "online" || e.client.kind === "offline" ? "presence" : "roam";
+  if (e.client) return e.client.kind === "observed" || e.client.kind === "online" || e.client.kind === "offline" ? "presence" : "roam";
   switch (e.audit?.category) {
     case "device":
       return "presence";
@@ -69,7 +69,7 @@ export function groupOf(e: TimelineEntry): TimelineGroup {
 
 export function toneOf(e: TimelineEntry): TimelineTone {
   if (e.client) {
-    if (e.client.kind === "online") return "ok";
+    if (e.client.kind === "online" || e.client.kind === "observed") return "ok";
     if (e.client.kind === "offline") return "off";
     return e.client.kind === "roam" ? "blue" : "warn";
   }

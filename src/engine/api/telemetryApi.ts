@@ -296,7 +296,7 @@ export interface LiveClientAuditEvent {
   mac: string;
   ip?: string;
   name: string;
-  kind: "online" | "offline" | "roam" | "ip_change";
+  kind: "online" | "offline" | "roam" | "ip_change" | "observed";
   detail: string;
   uplink?: string;
   ssid?: string;
@@ -328,6 +328,8 @@ export interface LiveClientTimelineSlot {
 }
 
 export interface LiveClientAuditResponse {
+  eventsUnavailable?: boolean;
+  truncated?: boolean;
   ok: boolean;
   window: string;
   mac: string;
@@ -524,14 +526,15 @@ export async function fetchLiveRadios(refresh = false): Promise<LiveRadiosRespon
 }
 
 export interface LivePortHistoryPoint {
+  durationSec?: number;
   ts: number;
   label: string;
-  rxBytes: number;
-  txBytes: number;
-  peakRxMbps: number;
-  peakTxMbps: number;
-  crcErrors: number;
-  crcDelta: number;
+  rxBytes: number | null;
+  txBytes: number | null;
+  peakRxMbps?: number;
+  peakTxMbps?: number;
+  crcErrors?: number;
+  crcDelta?: number;
 }
 
 export interface LivePortHistorySeries {
@@ -540,8 +543,8 @@ export interface LivePortHistorySeries {
   totalTxBytes: number;
   peakRxMbps: number;
   peakTxMbps: number;
-  latestCrc: number;
-  crcDelta24h: number;
+  latestCrc?: number;
+  crcDelta24h?: number;
   points: LivePortHistoryPoint[];
 }
 

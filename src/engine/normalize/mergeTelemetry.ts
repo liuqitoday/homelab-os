@@ -677,6 +677,7 @@ export function mergeLiveTelemetry(
     router: nextRouter,
     apNodes: nextApNodes,
     ports: nextPorts,
+    sources: live.sources,
     clients: nextClients,
     storage: nextStorage,
     server: live?.server,

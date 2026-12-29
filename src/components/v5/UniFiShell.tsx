@@ -186,12 +186,19 @@ export function UniFiShell({
       ? snap.systemEvents.filter((e) => e.severity === "warning" || e.severity === "critical").length
       : shellTelemetry.unreadAlarms);
   const resolvedFreshness: SnapshotFreshness = freshness ?? (snap ? snap.freshness : shellTelemetry.freshness);
+  const sources = snap?.sources ?? shellTelemetry.sources;
+  const issues = (["gateway", "interfaces", "ap", "traffic"] as const).flatMap((key) => {
+    const status = sources?.[key]?.status;
+    if (!status || status === "ok") return [];
+    const label = { gateway: tr("网关"), interfaces: tr("网口"), ap: "AP", traffic: tr("流量归档") }[key];
+    return [label + (status === "pending" ? tr("采集中") : status === "stale" ? tr("数据过期") : tr("采集失败"))];
+  });
   const freshnessBanner =
     !liveOffline && !pausedForSpeed && (!live || resolvedFreshness === "paused" || resolvedFreshness === "stale")
       ? !live || resolvedFreshness === "paused"
         ? { text: tr("实时刷新已暂停，当前显示为历史快照"), canResume: Boolean(onToggleLive) }
         : { text: tr("遥测数据已过期，正在重连…"), canResume: false }
-      : null;
+      : !liveOffline && issues.length ? { text: issues.join(" / "), canResume: false } : null;
 
   return (
     <div

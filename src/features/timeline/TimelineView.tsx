@@ -147,6 +147,7 @@ interface Cells {
 }
 
 const EVENT_LABEL: Record<string, string> = {
+  observed: tr("观测到在线"),
   online: tr("上线"),
   offline: tr("离线"),
   roam: tr("漫游##事件"),
@@ -183,8 +184,8 @@ function cellsOf(row: TimelineRow, names: Names): Cells {
     const path = ev.kind === "roam" || ev.kind === "ip_change" ? ev.detail?.replace(/^[^：:]*[：:]\s*/, "") : "";
     return {
       subject: names.name(e),
-      event: EVENT_LABEL[ev.kind] ?? groupLabel,
-      network: path || (ssid ? <>{ssid} <span className="tl-dim">{band.replace(/ IoT$/, "")}</span></> : band),
+      event: ev.kind === "roam" && ev.detail?.includes("频段变化") ? tr("频段变化") : EVENT_LABEL[ev.kind] ?? groupLabel,
+      network: (ev.kind === "observed" || ev.detail?.includes("频段变化")) ? band || "—" : path || (ssid ? <>{ssid} <span className="tl-dim">{band.replace(/ IoT$/, "")}</span></> : band),
       ap: formatApLabel(ev.uplink, names.apNodes),
       duration: ev.kind === "offline" ? extractDurationLabel(ev) : "",
       ip: ev.ip,
@@ -391,7 +392,8 @@ function DayScale({ day, now, activeId, onJump }: {
   );
 }
 
-export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
+export function TimelineView({ mac, onSelectMac, onSelectClient, onBack, topology }: {
+  topology?: boolean;
   mac: string;
   onSelectMac: (mac?: string) => void;
   onSelectClient: (id: string) => void;
@@ -405,6 +407,8 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
   const [activeId, setActiveId] = useState<string | null>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const t = useTimeline(mac);
+  const filters = topology ? FILTERS.slice(0, 3).map((f) => ({ ...f, label: f.id === "presence" ? tr("在线观测") : f.id === "roam" ? tr("接入变化") : f.label })) : FILTERS;
+  const canExtend = t.canExtend && (!topology || t.from > t.devicesSince);
 
   const names = useMemo<Names>(() => {
     const byMac = new Map(clients.filter((c) => c.mac).map((c) => [c.mac.toUpperCase(), c]));
@@ -482,7 +486,7 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
   const older = useRef(() => {});
   useEffect(() => {
     older.current = () => {
-      if (t.canExtend && !t.extending) void t.extend(step);
+      if (canExtend && !t.extending) void t.extend(step);
     };
   });
   const endRef = useCallback((el: HTMLDivElement | null) => {
@@ -495,13 +499,13 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
   const footer = (
     <div ref={endRef} className="flex flex-col items-center gap-2 py-6 text-center text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
       {t.error && t.hasData && <span role="alert" className="text-[var(--u5-bad)]">{t.error}</span>}
-      {t.devicesSince > 0 && <span>{tr("{0} 之前的设备上下线记录已不可查", dayLabel(dayStart(t.devicesSince)))}</span>}
-      {t.canExtend ? (
+      {!topology && t.devicesSince > 0 && <span>{tr("{0} 之前的设备上下线记录已不可查", dayLabel(dayStart(t.devicesSince)))}</span>}
+      {canExtend ? (
         <button type="button" className="u5-btn u5-btn-secondary" disabled={t.extending} onClick={() => void t.extend(step)}>
           {t.extending ? tr("读取中…") : tr("再往前 {0} 天", step)}
         </button>
       ) : (
-        t.ready && <span>{tr("日志保留 {0} 天，已到最早", KEEP_DAYS)}</span>
+        !topology && t.ready && <span>{tr("日志保留 {0} 天，已到最早", KEEP_DAYS)}</span>
       )}
     </div>
   );
@@ -518,7 +522,7 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
       )}
     </div>
   ) : (
-    <div aria-busy={!t.ready && !t.error} className="u5-swap">
+    <div aria-busy={!t.ready && !t.error} className={topology ? "u5-swap tl-observed" : "u5-swap"}>
       {days.map((d) => (
         <section key={d.start} aria-label={dayLabel(d.start)}>
           <div className={compact ? "tl-day" : "tl-day tl-grid"}>
@@ -578,7 +582,7 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
       {days.length === 0 && t.ready && (
         <div className="flex flex-col items-center gap-2 pt-16 text-[length:var(--u5-fs-base)] text-[var(--u5-ink-3)]">
           <IconClock size={22} />
-          <span>{tr("{0} 以来没有相关事件", dayLabel(dayStart(t.from)))}</span>
+          <span>{tr("{0} 以来未观测到相关事件", dayLabel(dayStart(Math.max(t.from, t.devicesSince))))}</span>
         </div>
       )}
       {footer}
@@ -588,9 +592,9 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
   if (compact) {
     return (
       <div className="u5-page">
-        <MobileGlassHeader onBack={onBack} backLabel={tr("返回控制台")} title={tr("时光机")} />
+        {!topology && <MobileGlassHeader onBack={onBack} backLabel={tr("返回控制台")} title={tr("时光机")} />}
         <div role="group" aria-label={tr("事件类型")} className="-mx-4 flex shrink-0 gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
-          {FILTERS.map((f) => (
+          {filters.map((f) => (
             <button
               key={f.id}
               type="button"
@@ -625,11 +629,11 @@ export function TimelineView({ mac, onSelectMac, onSelectClient, onBack }: {
     <div className="flex min-h-0 flex-1 overflow-hidden bg-[var(--u5-canvas)]">
       <aside className="flex w-[184px] shrink-0 flex-col gap-4 border-r border-[var(--u5-border)] bg-[var(--u5-surface)] p-4 lg:w-[224px]">
         <div className="flex shrink-0 flex-col gap-0.5" role="group" aria-label={tr("事件类型")}>
-          {FILTERS.map((f) => (
+          {filters.map((f) => (
             <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)} className={`u5-side-item ${filter === f.id ? "active" : ""}`}>
               <f.icon size={15} strokeWidth={1.8} />
               <span className="truncate">{f.label}</span>
-              <span className="u5-mono ml-auto opacity-75">{counts[f.id] ?? 0}</span>
+              <span className="u5-mono ml-auto opacity-75">{t.ready ? counts[f.id] ?? 0 : "—"}</span>
             </button>
           ))}
         </div>

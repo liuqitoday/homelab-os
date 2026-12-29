@@ -189,6 +189,7 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 	last, _ := time.Parse(time.DateOnly, end)
 	var prev map[string]raw
 	var prior *wanStatus
+	missing := map[string]bool{}
 	var from string
 	g := groups{}
 	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
@@ -207,6 +208,7 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 		}
 		if d.Day() == 1 {
 			prev = nil
+			clear(missing)
 			prior = nil
 			from = date
 		}
@@ -224,17 +226,17 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 			} else if err != sql.ErrNoRows {
 				return out, err
 			}
-			delta, kind := difference(prev, cur)
+			delta, kind := archiveDifference(prev, cur, missing)
 			if kind == "stale" && idle(prior, wan) {
 				kind = "day"
 			}
 			point.Kind = kind
-			if kind == "day" && date >= start {
+			if (kind == "day" || kind == "incomplete") && date >= start {
 				point.Start = from
 				if from < start {
 					point.Kind = "partial"
 				} else {
-					if from != date {
+					if from != date && kind == "day" {
 						point.Kind = "interval"
 					}
 					var up, down uint64
@@ -273,4 +275,45 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 	}
 	out.Devices = g.devices(n)
 	return out, tx.Commit()
+}
+
+// Quarantine affected devices for this interval only. Keep the untouched
+// snapshot for the next baseline and strict month-end reconciliation.
+func archiveDifference(prev, cur map[string]raw, missing map[string]bool) ([]raw, string) {
+	invalid := map[string]bool{}
+	for k, old := range prev {
+		r, ok := cur[k]
+		if !ok {
+			missing[k] = true
+		}
+		if !ok || r.tx < old.tx || r.rx < old.rx || r.conns < old.conns {
+			invalid[old.deviceID()] = true
+		}
+	}
+	for k, r := range cur {
+		if missing[k] {
+			invalid[r.deviceID()] = true
+			delete(missing, k)
+		}
+	}
+	if len(invalid) == 0 {
+		return difference(prev, cur)
+	}
+	var delta []raw
+	for k, r := range cur {
+		if invalid[r.deviceID()] {
+			continue
+		}
+		old := prev[k]
+		r.tx -= old.tx
+		r.rx -= old.rx
+		r.conns -= old.conns
+		if r.tx != 0 || r.rx != 0 || r.conns != 0 {
+			delta = append(delta, r)
+		}
+	}
+	if len(delta) == 0 {
+		return nil, "reset"
+	}
+	return delta, "incomplete"
 }

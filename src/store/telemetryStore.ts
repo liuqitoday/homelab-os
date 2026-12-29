@@ -265,6 +265,7 @@ export interface TelemetryControlSlice {
 }
 
 export interface ShellTelemetrySlice {
+  sources?: NetworkSnapshot["sources"];
   routerTempC: number;
   powerWatts: number;
   unreadAlarms: number;
@@ -330,6 +331,7 @@ const selectShellTelemetry = (state: TelemetryState): ShellTelemetrySlice => {
     }
   }
   return {
+    sources: state.snap.sources,
     routerTempC,
     powerWatts,
     unreadAlarms,

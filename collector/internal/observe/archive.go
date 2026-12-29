@@ -32,12 +32,18 @@ func nextArchive(now, last time.Time, live bool) time.Time {
 }
 
 func (m *Monitor) Run(ctx context.Context, db *sql.DB, cidrs []*net.IPNet, retention int) {
+	if m.Config.Gateway.Address != "" || m.Config.AccessPoint.Address != "" {
+		go m.maintain(ctx)
+	}
 	if m.Config.Gateway.Address == "" {
 		return
 	}
 	last, err := traffic.LastSample(ctx, db)
 	if err != nil {
 		log.Print("traffic schedule unavailable")
+	}
+	if !last.IsZero() {
+		m.checks.traffic.set(last, true)
 	}
 	m.runArchive(ctx, last, func(at time.Time) error {
 		data, err := m.Config.Gateway.read(ctx, archive)
@@ -64,7 +70,11 @@ func (m *Monitor) runArchive(ctx context.Context, last time.Time, capture func(t
 		due := nextArchive(now, last, live)
 		if !due.After(now) && ctx.Err() == nil {
 			last = now // Failed probes also consume their slot; no retry storm.
-			if err := capture(now); err != nil && ctx.Err() == nil {
+			err := capture(now)
+			if ctx.Err() == nil {
+				m.checks.traffic.set(now, err == nil)
+			}
+			if err != nil && ctx.Err() == nil {
 				log.Print("traffic sample unavailable")
 			}
 			due = now.Truncate(time.Hour).Add(time.Hour)

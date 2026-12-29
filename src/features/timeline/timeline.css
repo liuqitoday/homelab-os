@@ -328,3 +328,12 @@
   .tl-chip span { display: none; }
   .tl-chips { padding-inline: 12px 4px; gap: 3px; }
 }
+
+/* The portable collector records presence and band changes only. */
+.tl-observed .tl-grid { grid-template-columns: 40px minmax(0, 1.4fr) minmax(94px, 1fr) minmax(68px, 1fr); }
+.tl-observed .tl-grid > .tl-c-ap, .tl-observed .tl-grid > .tl-c-dur, .tl-observed .tl-grid > .tl-c-ip, .tl-observed .tl-grid > .text-right { display: none; }
+.tl-observed .tl-c-net { display: block; }
+@container tl-pane (width < 400px) {
+  .tl-observed .tl-grid { grid-template-columns: 38px minmax(0, 1fr) 94px; }
+  .tl-observed .tl-c-net { display: none; }
+}

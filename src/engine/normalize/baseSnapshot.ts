@@ -153,6 +153,7 @@ export function hasDockerObservation(
 }
 
 export interface LiveTelemetryPayload {
+  sources?: NetworkSnapshot["sources"];
   mode: "live";
   compact?: boolean;
   timestamp: number;

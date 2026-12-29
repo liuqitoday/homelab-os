@@ -41,6 +41,7 @@ function formatChartTime(at?: number): string {
 }
 
 const selectOverviewSlice = (s: TelemetryState) => ({
+  sources: s.snap.sources,
   router: s.snap.router,
   ports: s.snap.ports,
   apNodes: s.snap.apNodes,
@@ -256,7 +257,7 @@ export function OverviewV5(props: OverviewV5Props) {
     ...props, snap, pings, activeTiles, dockerAvailable, runningDocker, chartSeries, total24hGb, proxySharePct,
     signalDots, usLatency, weakWifiCount: bandWeakCount, clientVolume, volumeText,
   };
-  if (compact) return <OverviewMobile {...shared} onlineCount={onlineClients.length} wifiBand={wifiBand} partialSignal={measured.length < bandClients.length} />;
+  if (compact) return <OverviewMobile {...shared} onlineCount={snap.sources?.gateway && snap.sources.gateway.status !== "ok" && !onlineClients.length ? "—" : onlineClients.length} wifiBand={wifiBand} partialSignal={measured.length < bandClients.length} />;
   return (
     <OverviewDesktop
       {...shared}

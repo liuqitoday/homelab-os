@@ -31,10 +31,11 @@ type Config struct {
 	} `json:"interfaces"`
 	Topology  []Node `json:"topology"`
 	OpenClash struct {
-		URL        string `json:"url"`
-		SecretFile string `json:"secretFile"`
-		CountryDB  string `json:"countryDB,omitempty"`
-		Group      string `json:"group"`
+		URL          string `json:"url"`
+		SecretFile   string `json:"secretFile"`
+		CountryDB    string `json:"countryDB,omitempty"`
+		Group        string `json:"group"`
+		IdleSampling bool   `json:"idleSampling,omitempty"`
 	} `json:"openClash"`
 	PlaylistURL    string            `json:"playlistURL"`
 	DockerFeed     string            `json:"dockerFeed,omitempty"`
@@ -143,7 +144,12 @@ func (t Target) sshArgs(p probe) ([]string, error) {
 	if !ok || !slotOK || t.Address == "" {
 		return nil, errors.New("unconfigured probe")
 	}
-	args := []string{"-F", "/dev/null", "-nT", "-oBatchMode=yes", "-oPasswordAuthentication=no", "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + t.KnownHostsFile, "-oConnectTimeout=4", "-oClearAllForwardings=yes", "-oForwardAgent=no", "-oControlMaster=auto", "-oControlPersist=15s", "-oControlPath=/run/homelab/%C-" + slot}
+	args := []string{"-F", "/dev/null", "-nT", "-oBatchMode=yes", "-oPasswordAuthentication=no", "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oGlobalKnownHostsFile=/dev/null", "-oUserKnownHostsFile=" + t.KnownHostsFile, "-oConnectTimeout=4", "-oClearAllForwardings=yes", "-oForwardAgent=no"}
+	if p == dailyExport || p == rawDatabases || p == closedMonth {
+		args = append(args, "-oControlMaster=no", "-oControlPath=none")
+	} else {
+		args = append(args, "-oControlMaster=auto", "-oControlPersist=15s", "-oControlPath=/run/homelab/%C-"+slot)
+	}
 	if t.LegacySSH {
 		// Some older Dropbear builds expose only legacy SSH algorithms.
 		// Host verification and key-only authentication remain mandatory.

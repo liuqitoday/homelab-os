@@ -135,19 +135,20 @@ type Mihomo struct {
 }
 
 type TelemetryPayload struct {
-	Mode            string              `json:"mode"`
-	Compact         bool                `json:"compact,omitempty"`
-	Timestamp       int64               `json:"timestamp,omitempty"`
-	WANRates        []*RateSample       `json:"wanRates"`
-	System          System              `json:"system"`
-	Ports           []Port              `json:"ports"`
-	APNodes         []APNode            `json:"apNodes"`
-	Clients         []Client            `json:"clients"`
-	Host            *observe.HostStatus `json:"server,omitempty"`
-	Docker          []Docker            `json:"docker"`
-	DockerAvailable bool                `json:"dockerAvailable"`
-	Disks           []any               `json:"disks"`
-	Mihomo          *Mihomo             `json:"mihomo,omitempty"`
+	Sources         map[string]observe.SourceStatus `json:"sources,omitempty"`
+	Mode            string                          `json:"mode"`
+	Compact         bool                            `json:"compact,omitempty"`
+	Timestamp       int64                           `json:"timestamp,omitempty"`
+	WANRates        []*RateSample                   `json:"wanRates"`
+	System          System                          `json:"system"`
+	Ports           []Port                          `json:"ports"`
+	APNodes         []APNode                        `json:"apNodes"`
+	Clients         []Client                        `json:"clients"`
+	Host            *observe.HostStatus             `json:"server,omitempty"`
+	Docker          []Docker                        `json:"docker"`
+	DockerAvailable bool                            `json:"dockerAvailable"`
+	Disks           []any                           `json:"disks"`
+	Mihomo          *Mihomo                         `json:"mihomo,omitempty"`
 }
 
 // Telemetry maps the collector state onto the original UI's live payload.
@@ -159,6 +160,7 @@ func Telemetry(state observe.State, cfg observe.Config, opt Options) TelemetryPa
 		timestamp = state.At * 1000
 	}
 	payload := TelemetryPayload{
+		Sources:   state.Sources,
 		Mode:      "live",
 		Compact:   opt.Compact,
 		Timestamp: timestamp,

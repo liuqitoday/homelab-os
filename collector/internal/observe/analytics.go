@@ -10,6 +10,7 @@ import (
 	"time"
 
 	mmdb "github.com/oschwald/maxminddb-golang/v2"
+	"homelab-os/collector/internal/traffic"
 )
 
 // Only observed OpenClash intervals are stored. Raw destination IPs and
@@ -33,7 +34,7 @@ func NewAnalytics(db *sql.DB, path, file string, days int) (*Analytics, error) {
 	a := &Analytics{db: db, reader: db, retention: int64(min(90, days)) * 86400}
 	if path != "" {
 		// Separate WAL reader: long reports cannot queue telemetry or archive writes.
-		a.reader, err = sql.Open("sqlite", path)
+		a.reader, err = traffic.OpenReader(path)
 		if err != nil {
 			return nil, err
 		}

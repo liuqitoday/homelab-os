@@ -157,7 +157,18 @@ func main() {
 			log.Print("proxy history unavailable")
 		}
 	}
-	server := &http.Server{Addr: cfg.Listen, Handler: routes(db, monitor, cfg.ExternalSpeedTest), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
+	reader, e := traffic.OpenReader(cfg.Database)
+	if e != nil {
+		log.Fatal("cannot open history reader")
+	}
+	defer reader.Close()
+	if cfg.Sources.Gateway.Address != "" {
+		monitor.Journal, e = observe.NewJournal(db, reader, cfg.RetentionDays)
+		if e != nil {
+			log.Fatal("cannot initialize observation history")
+		}
+	}
+	server := &http.Server{Addr: cfg.Listen, Handler: routes(reader, monitor, cfg.ExternalSpeedTest), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if cfg.NamesFile != "" {
@@ -165,6 +176,8 @@ func main() {
 	}
 	go monitor.Run(ctx, db, cidrs, cfg.RetentionDays)
 	go monitor.Analytics.Run(ctx)
+	go monitor.RunIdleProxy(ctx)
+	go monitor.Journal.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -217,16 +230,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		ap := monitor.Radios(r.Context(), r.URL.Query().Get("refresh") == "1" && fullUIManualRequest(r))
 		writeJSON(w, compat.Radios(ap))
 	})
-	mux.HandleFunc("GET /api/v1/ports/history", func(w http.ResponseWriter, _ *http.Request) {
-		// Portable interface counters are real-time only. Do not synthesize a
-		// per-port history from WAN/LAN traffic that was not attributed to a port.
-		writeJSON(w, map[string]any{
-			"ok":        false,
-			"stepSec":   300,
-			"updatedAt": 0,
-			"ports":     []any{},
-		})
-	})
+	historyRoutes(mux, monitor)
 	mux.HandleFunc("GET /api/v1/analytics/traffic", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		q := r.URL.Query()
@@ -239,23 +243,6 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		writeJSON(w, map[string]any{
 			"ok":    false,
 			"error": "traffic attribution unavailable",
-		})
-	})
-	mux.HandleFunc("GET /api/v1/observe/topology/events", func(w http.ResponseWriter, r *http.Request) {
-		// The collector does not persist client-presence transitions. An empty
-		// list would falsely assert that no events happened.
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
-			"ok":    false,
-			"error": "topology event history unavailable",
-		})
-	})
-	mux.HandleFunc("GET /api/v1/timeline", func(w http.ResponseWriter, _ *http.Request) {
-		// This collector has no persistent audit or presence event source.
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
-			"ok":    false,
-			"error": "timeline history unavailable",
 		})
 	})
 	mux.HandleFunc("GET /api/v1/clients/throughput", func(w http.ResponseWriter, r *http.Request) {
@@ -275,13 +262,6 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		default:
 			writeJSON(w, value)
 		}
-	})
-	mux.HandleFunc("GET /api/v1/clients/audit", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
-			"ok":    false,
-			"error": "client audit unavailable",
-		})
 	})
 	mux.HandleFunc("GET /api/v1/traffic/samples", func(w http.ResponseWriter, r *http.Request) {
 		end := time.Now().Unix()
@@ -308,11 +288,12 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 			http.Error(w, "database unavailable", 503)
 			return
 		}
-		writeJSON(w, map[string]any{
-			"ok":      true,
-			"service": "homelab",
-			"mode":    "live",
-		})
+		sources, ok := monitor.SourceHealth(time.Now())
+		status := http.StatusOK
+		if !ok {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSONStatus(w, status, map[string]any{"ok": ok, "service": "homelab", "mode": "live", "sources": sources})
 	})
 	mux.HandleFunc("GET /api/v1/traffic/current", func(w http.ResponseWriter, r *http.Request) {
 		date, e := traffic.LatestDate(db)

@@ -20,6 +20,7 @@ import { telemetryStore, useTelemetryControl } from "./store/telemetryStore";
 
 // Route-level code splitting for every heavy console module
 const loadOverview = () => import("./components/v5/OverviewV5");
+const PortHistory = lazy(() => import("./features/topology/PortHistory").then((m) => ({ default: m.PortHistory })));
 const loadTopology = () => import("./components/v5/TopologyV5");
 const loadClients = () => import("./components/v5/ClientsV5");
 const loadTimeline = () => import("./features/timeline/TimelineView");
@@ -53,6 +54,8 @@ const MODULE_TABS = {
   overview: [{ id: "dashboard", label: tr("网络概览") }],
   topology: [
     { id: "flow", label: tr("拓扑图") },
+    { id: "ports", label: tr("端口历史") },
+    { id: "events", label: tr("事件回看") },
   ],
   clients: [{ id: "list", label: tr("网络终端") }],
   timeline: [{ id: "main", label: tr("时光机") }],
@@ -128,7 +131,17 @@ const ActiveModuleView = memo(function ActiveModuleView({
         />
       );
     case "topology":
-      return <TopologyV5 onSelectClient={onOpenClient} />;
+      return (
+        <>
+          <div className="mx-[14px] mt-3 md:hidden">
+            <OutlineSeg value={route.tab} options={MODULE_TABS.topology} onChange={onSelectTab} className="w-full [&>button]:flex-1" />
+          </div>
+          {route.tab === "ports" ? <PortHistory /> : route.tab === "events" ? (
+            <TimelineView mac={route.policyMac} onSelectMac={(mac) => onNavigate({ policyMac: mac ?? "" })}
+              onSelectClient={onOpenClient} onBack={() => onSelectTab("flow")} topology />
+          ) : <TopologyV5 onSelectClient={onOpenClient} />}
+        </>
+      );
     case "clients":
       return (
         <ClientsV5

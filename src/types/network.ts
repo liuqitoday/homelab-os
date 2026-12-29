@@ -88,6 +88,7 @@ export type ProxyPolicy = "rule" | "direct" | "hk" | "jp" | "sg" | "tw" | "us-cl
 export type SecurityZoneId = "internal" | "iot" | "vpn" | "external" | "gateway";
 
 export interface ClientDevice {
+  presenceUnknown?: boolean;
   id: string;
   name: string;
   alias?: string;
@@ -450,6 +451,7 @@ export interface ActiveAppsSummary {
 export type SnapshotFreshness = "connecting" | "live" | "paused" | "stale";
 
 export interface NetworkSnapshot {
+  sources?: Partial<Record<"gateway" | "interfaces" | "ap" | "traffic", { status: "ok" | "pending" | "unavailable" | "stale"; checkedAt?: number }>>;
   freshness: SnapshotFreshness;
   flowsFreshness?: "live" | "stale";
   activeApps?: ActiveAppsSummary;

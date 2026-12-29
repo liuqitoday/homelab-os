@@ -224,10 +224,13 @@ export function Devices({
   const [query, search] = useState("");
   const [sort, order] = useState<"tx" | "rx" | "name">("tx");
   const [unknown, filter] = useState(false);
+  const [showZero, setShowZero] = useState(false);
+  const hasZero = !live && !short && traffic?.devices.some((d) => d.tx === 0 && d.rx === 0);
   const Seg = useCompactLayout() ? OutlineSeg : CapsuleSeg;
   const rows = rowsFor(traffic?.devices ?? [], clients)
     .filter(
       (d) =>
+        (!hasZero || showZero || query.trim() || d.tx !== 0 || d.rx !== 0) &&
         (!unknown || !d.identified) &&
         [d.mac, d.name, d.client?.ip, ...d.ips].some((x) =>
           x?.toLowerCase().includes(query.trim().toLowerCase()),
@@ -282,6 +285,12 @@ export function Devices({
           >
             {tr("未识别")}
           </button>
+          {hasZero && (
+            <button type="button" className={"u5-btn " + (showZero ? "u5-btn-primary" : "u5-btn-secondary")}
+              aria-pressed={showZero} onClick={() => setShowZero(!showZero)}>
+              {tr("含零流量")}
+            </button>
+          )}
         </div>
       )}
       {failed && <small role="status">{tr("流量数据不可用")}</small>}
@@ -290,7 +299,7 @@ export function Devices({
           {traffic
             ? query || unknown
               ? tr("没有匹配设备")
-              : tr("暂无采样")
+              : hasZero ? tr("暂无非零流量") : tr("暂无采样")
             : failed
               ? "—"
               : tr("读取中…")}

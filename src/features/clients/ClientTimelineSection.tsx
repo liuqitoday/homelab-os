@@ -104,25 +104,25 @@ export function ClientTimelineSection({
         <div className="px-1.5 [&_.u5-mono]:text-[length:var(--u5-fs-md)] [&_.u5-mono]:[text-wrap:balance]">
           <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("窗口下行")}</div>
           <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-md)] font-semibold text-[var(--rate-down)]">
-            {audit ? fmtBytesCompact(timelineSummary.down) : "—"}
+            {audit && timelineSlots.length > 0 ? fmtBytesCompact(timelineSummary.down) : "—"}
           </div>
         </div>
         <div className="px-1.5 [&_.u5-mono]:text-[length:var(--u5-fs-md)] [&_.u5-mono]:[text-wrap:balance]">
           <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("窗口上行")}</div>
           <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-md)] font-semibold text-[var(--rate-up)]">
-            {audit ? fmtBytesCompact(timelineSummary.up) : "—"}
+            {audit && timelineSlots.length > 0 ? fmtBytesCompact(timelineSummary.up) : "—"}
           </div>
         </div>
         <div className="px-1.5 [&_.u5-mono]:text-[length:var(--u5-fs-md)] [&_.u5-mono]:[text-wrap:balance]">
           <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("代理占比")}</div>
           <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {audit ? `${timelineSummary.proxyPct}%` : "—"}
+            {audit && timelineSlots.length > 0 ? `${timelineSummary.proxyPct}%` : "—"}
           </div>
         </div>
         <div className="px-1.5 [&_.u5-mono]:text-[length:var(--u5-fs-md)] [&_.u5-mono]:[text-wrap:balance]">
           <div className="text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">{tr("命中域名 / 归档")}</div>
           <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-            {audit ? (
+            {audit && timelineSlots.length > 0 ? (
               <>
                 <span className="whitespace-nowrap">{tr("{0} 个", timelineSummary.domainCount)}</span> /{" "}
                 <span className="whitespace-nowrap">{tr("{0} 天", audit.retentionDays)}</span>
@@ -134,6 +134,7 @@ export function ClientTimelineSection({
         </div>
       </div>
 
+      {audit?.truncated && <div role="status">{tr("仅显示部分记录")}</div>}
       {auditError ? (
         <div className="rounded-[var(--u5-r-panel)] border border-[var(--u5-bad)]/25 bg-[var(--u5-bad-soft)] px-4 py-8 text-center text-[length:var(--u5-fs-base)] text-[var(--u5-bad)]">
           {auditError}
@@ -146,7 +147,7 @@ export function ClientTimelineSection({
       ) : timelineView === "slots" ? (
         timelineSlots.length === 0 ? (
           <div className="rounded-[var(--u5-r-panel)] border border-[var(--u5-border)] bg-[var(--u5-surface)] py-12 text-center text-[length:var(--u5-fs-base)] text-[var(--u5-ink-3)]">
-            {domainQuery.trim() ? tr("近 {0} 无「{1}」记录", auditWindow, domainQuery.trim()) : tr("近 {0} 无访问记录", auditWindow)}
+            {domainQuery.trim() ? tr("近 {0} 无「{1}」记录", auditWindow, domainQuery.trim()) : tr("近 {0} 暂无可归属的访问记录", auditWindow)}
           </div>
         ) : (
           <div className="flex flex-col gap-3">

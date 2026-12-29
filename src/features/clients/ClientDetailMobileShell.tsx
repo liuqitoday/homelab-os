@@ -88,7 +88,7 @@ export function ClientDetailMobileShell({
                   client.online ? "text-[var(--u5-ok)]" : "text-[var(--u5-ink-3)]"
                 }`}
               >
-                {client.online ? tr("在线") : tr("离线")}
+                {client.presenceUnknown ? tr("未知") : client.online ? tr("在线") : tr("离线")}
               </span>
             </div>
           </div>
@@ -138,7 +138,7 @@ export function ClientDetailMobileShell({
                 </span>
               ) : (
                 <span className="u5-mono text-[var(--u5-ink-2)]">
-                  {client.online ? tr("累计 {0}", fmtGb(totalVal)) : tr("已离线")}
+                  {client.online ? tr("累计 {0}", fmtGb(totalVal)) : client.presenceUnknown ? tr("未知") : tr("已离线")}
                 </span>
               )}
             </div>

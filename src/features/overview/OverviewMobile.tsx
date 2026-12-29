@@ -31,7 +31,7 @@ import { MobileActiveClientsSection, type SignalDot } from "./OverviewClientsSec
 export interface OverviewMobileProps {
   snap: NetworkSnapshot;
   pings: PingProbeItem[] | null;
-  onlineCount: number;
+  onlineCount: number | string;
   activeTiles: ClientDevice[];
   dockerAvailable: boolean;
   runningDocker: number | undefined;

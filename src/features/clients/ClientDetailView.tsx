@@ -305,7 +305,7 @@ function ClientProfileSection({
                 [tr("主机名"), client.localDns || client.hostname || "-"],
                 ...(client.experiencePct != null ? [[tr("接入质量"), `${client.experiencePct}%`]] : []),
                 [tr("设备型号"), client.model || client.name || "-"],
-                [tr("当前状态"), client.online ? tr("在线") : tr("离线")],
+                [tr("当前状态"), client.presenceUnknown ? tr("未知") : client.online ? tr("在线") : tr("离线")],
               ].map(([k, v]) => (
                 <div key={k} className="flex min-h-[40px] items-center justify-between gap-3 lg:min-h-[36px]">
                   <span className="shrink-0 text-[var(--u5-ink-2)]">{k}</span>

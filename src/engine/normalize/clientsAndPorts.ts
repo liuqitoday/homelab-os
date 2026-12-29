@@ -311,6 +311,7 @@ export function normalizeClients(
       uplinkLabel: resolvedUplinkLabel,
       uplinkNodeId,
       linkSpeedMbps: linkSpeed !== undefined && linkSpeed > 0 ? linkSpeed : undefined,
+      presenceUnknown: c.online == null,
       online,
       uptimeSec: uptimeSec !== undefined && uptimeSec > 0 ? uptimeSec : undefined,
       rxMbps,

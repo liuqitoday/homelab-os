@@ -78,6 +78,7 @@ export function cleanSsid(ssid?: string): string {
 
 function dotClass(kind: LiveClientAuditEvent["kind"]): string {
   switch (kind) {
+    case "observed":
     case "online":
       return "bg-[var(--u5-ok)]";
     case "roam":
@@ -94,6 +95,8 @@ export function renderHeadline(ev: LiveClientAuditEvent, apNodes?: ApRadioNode[]
   const ap = formatApLabel(ev.uplink, apNodes);
   const accent = "font-medium text-[var(--u5-ink)]";
 
+  if (ev.kind === "observed") return tr("观测到在线");
+  if (ev.kind === "roam" && ev.detail?.includes("频段变化")) return tr("频段变化");
   if (ev.kind === "online") {
     if (ssid && ap) {
       return (

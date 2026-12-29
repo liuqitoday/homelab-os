@@ -20,9 +20,8 @@ ProtectSystem=strict
 ProtectHome=true
 StateDirectory=homelab
 StateDirectoryMode=0700
-RuntimeDirectory=homelab
-RuntimeDirectoryMode=0700
-ReadWritePaths=/var/lib/homelab /run/homelab
+# One-shot SSH reads do not own the collector control sockets.
+ReadWritePaths=/var/lib/homelab
 Environment=GOMEMLIMIT=64MiB
 Environment=GOMAXPROCS=2
 MemoryMax=112M

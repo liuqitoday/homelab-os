@@ -138,6 +138,42 @@ type proxyMetadata struct {
 	entries             map[string]ProxyEntry
 }
 
+func (c Config) proxyEndpoint() (string, string, bool) {
+	p := c.OpenClash
+	base := strings.TrimRight(p.URL, "/")
+	if !privateURL(base) {
+		return "", "", false
+	}
+	key := ""
+	if p.SecretFile != "" {
+		info, err := os.Lstat(p.SecretFile)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			return "", "", false
+		}
+		data, e := os.ReadFile(p.SecretFile)
+		if e != nil {
+			return "", "", false
+		}
+		key = strings.TrimSpace(string(data))
+		if key == "" {
+			return "", "", false
+		}
+	}
+	return base, key, true
+}
+
+func (c Config) proxyCounters(ctx context.Context) *proxyTrafficSnapshot {
+	base, key, ok := c.proxyEndpoint()
+	if !ok {
+		return nil
+	}
+	var active struct{ Connections []rawProxyConnection }
+	if !get(ctx, reader, base+"/connections", key, &active) || active.Connections == nil {
+		return nil
+	}
+	return &proxyTrafficSnapshot{at: time.Now(), connections: proxyConnectionCounters(active.Connections)}
+}
+
 func (c Config) proxy(ctx context.Context) *Proxy {
 	return new(proxyMetadata).read(ctx, c, time.Now())
 }
@@ -149,25 +185,11 @@ func (cache *proxyMetadata) read(ctx context.Context, c Config, now time.Time) (
 		}
 	}()
 	p := c.OpenClash
-	base := strings.TrimRight(p.URL, "/")
-	if !privateURL(base) {
+	base, key, ok := c.proxyEndpoint()
+	if !ok {
 		return nil
 	}
-	key := ""
-	if p.SecretFile != "" {
-		info, err := os.Lstat(p.SecretFile)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
-			return nil
-		}
-		data, e := os.ReadFile(p.SecretFile)
-		if e != nil {
-			return nil
-		}
-		key = strings.TrimSpace(string(data))
-		if key == "" {
-			return nil
-		}
-	}
+
 	if cache.version == "" || now.Sub(cache.versionAt) >= 30*time.Minute {
 		var version struct{ Version string }
 		if !get(ctx, reader, base+"/version", key, &version) || version.Version == "" {

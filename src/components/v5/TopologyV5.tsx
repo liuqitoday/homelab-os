@@ -8,11 +8,12 @@ import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../stor
 import { UniFiFlowTopology, type TopologyGroupBy } from "../UniFiFlowTopology";
 import { CapsuleSeg, UniFiCheckbox } from "./UniFiPrimitives";
 
-export type TopologySubTab = "flow" | "floorplan";
+export type TopologySubTab = "flow" | "floorplan" | "ports" | "events";
 
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectTopologySlice = (s: TelemetryState) => ({
+  sources: s.snap.sources,
   router: s.snap.router,
   apNodes: s.snap.apNodes,
   clients: s.snap.clients,
@@ -58,6 +59,7 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
 
   const nonInfraClients = useMemo(() => snap.clients.filter((c) => !isApInfra(c)), [snap.clients]);
 
+  const unavailable = !nonInfraClients.length && [snap.sources?.gateway, snap.sources?.ap].some((s) => s && s.status !== "ok");
   const counts = useMemo(() => {
     const visible = nonInfraClients.filter((c) => (c.online ? showOnline : showOffline));
     const apCounts: Record<string, number> = {};
@@ -156,7 +158,7 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
                   className={`u5-side-item ${scope === item.id ? "active" : ""}`}
                 >
                   <span className="truncate">{item.label}</span>
-                  <span className="u5-mono ml-auto text-[length:var(--u5-fs-sm)] opacity-75">{item.count}</span>
+                  <span className="u5-mono ml-auto text-[length:var(--u5-fs-sm)] opacity-75">{unavailable ? "—" : item.count}</span>
                 </button>
               ))}
             </div>
@@ -170,7 +172,7 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
               >
                 <span className="inline-flex items-center gap-2">
                   <UniFiCheckbox checked={showOnline} onChange={setShowOnline} ariaLabel={tr("显示在线设备")} />
-                  <span>{tr("在线设备 ({0})", counts.onlineTotal)}</span>
+                  <span>{tr("在线设备 ({0})", unavailable ? "—" : counts.onlineTotal)}</span>
                 </span>
                 <span className="h-2 w-2 rounded-full bg-[var(--u5-ok)]" />
               </div>
@@ -180,7 +182,7 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
               >
                 <span className="inline-flex items-center gap-2">
                   <UniFiCheckbox checked={showOffline} onChange={setShowOffline} ariaLabel={tr("显示离线设备")} />
-                  <span>{tr("离线设备 ({0})", counts.offlineTotal)}</span>
+                  <span>{tr("未确认在线 ({0})", unavailable ? "—" : counts.offlineTotal)}</span>
                 </span>
                 <span className="h-2 w-2 rounded-full bg-[var(--u5-offline)]" />
               </div>

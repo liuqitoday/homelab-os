@@ -272,7 +272,7 @@ export function OverviewWanSection({
             <span className="font-semibold text-[var(--u5-ink)]">{snap.apNodes.length || "—"}</span> AP
           </span>
           <button type="button" onClick={onOpenClients} className="hover:text-[var(--u5-blue)]">
-            <span className="font-semibold text-[var(--u5-ink)]">{onlineCount}</span>{" "}{tr("终端")}
+            <span className="font-semibold text-[var(--u5-ink)]">{snap.sources?.gateway && snap.sources.gateway.status !== "ok" && !onlineCount ? "—" : onlineCount}</span>{" "}{tr("终端")}
           </button>
           <button type="button" onClick={onOpenDocker} className="hover:text-[var(--u5-blue)]">
             <span className="font-semibold text-[var(--u5-ink)]">{dockerAvailable ? runningDocker : "—"}</span>{" "}{tr("容器##个数")}

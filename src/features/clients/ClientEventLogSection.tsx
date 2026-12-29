@@ -55,6 +55,7 @@ export function ClientEventLogSection({
           onChange={onEventFilterChange}
           options={[
             { value: "all", label: tr("全部事件") },
+            { value: "observed", label: tr("观测到在线") },
             { value: "online", label: tr("仅看上线") },
             { value: "offline", label: tr("仅看离线") },
             { value: "roam", label: tr("仅看漫游") },
@@ -85,7 +86,8 @@ export function ClientEventLogSection({
         </div>
       )}
 
-      {auditError ? (
+      {audit?.truncated && <div role="status">{tr("仅显示部分记录")}</div>}
+      {audit?.eventsUnavailable ? <div role="status">{tr("该时段无设备观测")}</div> : auditError ? (
         <div className="u5-m-card bg-[var(--u5-bad-soft)] px-4 py-8 text-center text-[length:var(--u5-fs-base)] text-[var(--u5-bad)]">
           {auditError}
         </div>

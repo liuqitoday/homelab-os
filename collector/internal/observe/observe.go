@@ -15,41 +15,45 @@ import (
 )
 
 type State struct {
-	WANProbed      bool         `json:"-"`
-	WANStatus      *WANStatus   `json:"-"`
-	At             int64        `json:"at"`
-	WAN            *Rate        `json:"wan"`
-	Physical       *Rate        `json:"physical"`
-	LAN            *Rate        `json:"lan"`
-	IPTV           *Rate        `json:"iptv"`
-	Series         []*Rate      `json:"series"`
-	PhysicalSeries []*Rate      `json:"physicalSeries,omitempty"`
-	Clients        []Client     `json:"clients"`
-	Rules          []Rule       `json:"rules"`
-	Gateway        *Health      `json:"gateway"`
-	AccessPoint    *AccessPoint `json:"accessPoint"`
-	Server         *Health      `json:"server"`
-	GatewayMS      *float64     `json:"gatewayMs"`
-	InternetMS     *float64     `json:"internetMs"`
-	InternetOnline *bool        `json:"internetOnline,omitempty"`
-	IPTVRunning    *bool        `json:"iptvRunning"`
-	Playlist       *bool        `json:"playlist"`
-	WirelessOK     bool         `json:"wirelessOk"`
-	ClientsOK      bool         `json:"clientsOk"`
-	Topology       []Node       `json:"topology"`
-	Proxy          *Proxy       `json:"proxy"`
-	Host           *HostStatus  `json:"-"`
-	Containers     []Container  `json:"containers"`
+	Sources        map[string]SourceStatus `json:"sources,omitempty"`
+	WANProbed      bool                    `json:"-"`
+	WANStatus      *WANStatus              `json:"-"`
+	At             int64                   `json:"at"`
+	WAN            *Rate                   `json:"wan"`
+	Physical       *Rate                   `json:"physical"`
+	LAN            *Rate                   `json:"lan"`
+	IPTV           *Rate                   `json:"iptv"`
+	Series         []*Rate                 `json:"series"`
+	PhysicalSeries []*Rate                 `json:"physicalSeries,omitempty"`
+	Clients        []Client                `json:"clients"`
+	Rules          []Rule                  `json:"rules"`
+	Gateway        *Health                 `json:"gateway"`
+	AccessPoint    *AccessPoint            `json:"accessPoint"`
+	Server         *Health                 `json:"server"`
+	GatewayMS      *float64                `json:"gatewayMs"`
+	InternetMS     *float64                `json:"internetMs"`
+	InternetOnline *bool                   `json:"internetOnline,omitempty"`
+	IPTVRunning    *bool                   `json:"iptvRunning"`
+	Playlist       *bool                   `json:"playlist"`
+	WirelessOK     bool                    `json:"wirelessOk"`
+	ClientsOK      bool                    `json:"clientsOk"`
+	Topology       []Node                  `json:"topology"`
+	Proxy          *Proxy                  `json:"proxy"`
+	Host           *HostStatus             `json:"-"`
+	Containers     []Container             `json:"containers"`
 }
 type Monitor struct {
-	WANHistory  *WANHistory
-	Config      Config
-	names       atomic.Pointer[traffic.Names]
-	mu          sync.Mutex
-	state       State
-	previous    [4]*counters
-	last        [6]time.Time
-	archiveWake chan struct{}
+	checks            probeChecks
+	Journal           *Journal
+	analyticsPrevious *proxyTrafficSnapshot
+	WANHistory        *WANHistory
+	Config            Config
+	names             atomic.Pointer[traffic.Names]
+	mu                sync.Mutex
+	state             State
+	previous          [4]*counters
+	last              [7]time.Time
+	archiveWake       chan struct{}
 
 	leased, wifi   map[string]Client
 	proxyPrevious  *proxyTrafficSnapshot
@@ -177,6 +181,7 @@ const (
 	liveProbes   = -1
 	gatewayProbe = 1
 	radioProbe   = 2
+	idleProbe    = -2
 )
 
 func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
@@ -196,7 +201,11 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 	defer cancel()
 	var wg sync.WaitGroup
 	run := func(slot int, seconds int, fn func()) {
-		if only != liveProbes && only != slot {
+		if only == idleProbe {
+			if slot > radioProbe {
+				return
+			}
+		} else if only != liveProbes && only != slot && !(only == gatewayProbe && slot == 6) {
 			return
 		}
 		if refreshAP && slot == radioProbe {
@@ -222,11 +231,15 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 			}
 		}
 	})
+	batch := observationBatch{at: now}
 	applyRates := func() {
 		i := c.Interfaces
 		targets := []**Rate{&s.WAN, &s.Physical, &s.LAN, &s.IPTV}
 
 		for j, curr := range newCounters {
+			if j == 1 || j == 0 && i.Physical == "" || j == 2 {
+				batch.addPort([]string{i.WAN, i.Physical, i.LAN}[j], m.previous[j], curr)
+			}
 			*targets[j] = rate(m.previous[j], curr)
 			m.previous[j] = curr
 		}
@@ -265,6 +278,8 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 			s.Gateway = health(h, old)
 		}
 
+	})
+	run(6, 30, func() {
 		s.GatewayMS = ping(ctx, c.Gateway.Address)
 		s.InternetMS = nil
 		s.InternetOnline = nil
@@ -323,15 +338,16 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 			}
 		}
 	})
-	var prev, cur *proxyTrafficSnapshot
+	var cur *proxyTrafficSnapshot
+	var proxyRead bool
 	run(4, 10, func() {
+		proxyRead = true
 		proxy := m.proxyCache.read(ctx, c, now)
 		if ctx.Err() != nil {
 			s.Proxy = m.recordProxy(nil, time.Now())
 			m.proxyCache = proxyMetadata{}
 			return
 		}
-		prev = m.proxyPrevious
 		s.Proxy = m.recordProxy(proxy, time.Now())
 		cur = m.proxyPrevious
 	})
@@ -341,6 +357,17 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 		s.Containers, m.dockerPrevious = containerRates(readDocker(ctx, c), m.dockerPrevious, c.ContainerLinks)
 	})
 	wg.Wait()
+	if ctx.Err() != context.Canceled {
+		if gatewayRead {
+			m.checks.gateway.set(now, s.Gateway != nil && s.ClientsOK)
+		}
+		if countersRead {
+			m.checks.interfaces.set(now, (c.Interfaces.WAN == "" || newCounters[0] != nil) && (c.Interfaces.Physical == "" || newCounters[1] != nil))
+		}
+		if m.last[radioProbe].Equal(now) {
+			m.checks.ap.set(now, s.AccessPoint != nil && s.WirelessOK)
+		}
+	}
 	if gatewayRead {
 		if changedLink(oldWAN, s.WANStatus) {
 			if !countersRead {
@@ -363,9 +390,15 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 		applyRates()
 	}
 	m.merge()
-	if m.Analytics != nil && cur != nil {
-		m.Analytics.record(ctx, prev, cur, s.Clients)
+	if gatewayRead && ctx.Err() == nil && s.ClientsOK && (c.AccessPoint.Address == "" || s.WirelessOK && now.Sub(m.last[radioProbe]) < time.Minute) {
+		batch.clients = s.Clients
 	}
+	batch.interrupted = gatewayRead && batch.clients == nil || m.last[radioProbe].Equal(now) && c.AccessPoint.Address != "" && !s.WirelessOK
+	m.Journal.record(batch)
+	if m.Analytics != nil && proxyRead {
+		m.recordAnalytics(ctx, cur, now)
+	}
+	s.Sources, _ = m.SourceHealth(time.Now())
 	result := *s
 	result.Series = append([]*Rate{}, s.Series...)
 	result.PhysicalSeries = append([]*Rate(nil), s.PhysicalSeries...)

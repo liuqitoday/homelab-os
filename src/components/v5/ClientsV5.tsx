@@ -27,6 +27,7 @@ interface ClientsV5Props {
 const BASE_SNAP = createLiveBaseSnapshot();
 
 const selectClientsSlice = (s: TelemetryState) => ({
+  sources: s.snap.sources,
   clients: s.snap.clients,
   apNodes: s.snap.apNodes,
   ports: s.snap.ports,
@@ -52,6 +53,7 @@ export function ClientsV5({
     () =>
       snapProp ?? {
         ...BASE_SNAP,
+        sources: storeSlice.sources,
         clients: storeSlice.clients,
         apNodes: storeSlice.apNodes,
         ports: storeSlice.ports,
@@ -98,6 +100,10 @@ export function ClientsV5({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [activeClient, onCloseClient]);
+
+  if (!snap.clients.length && [snap.sources?.gateway, snap.sources?.ap].some((s) => s && s.status !== "ok")) {
+    return <div className="p-5 text-center text-[var(--u5-ink-3)]" role="status">{tr("终端数据暂不可用")}</div>;
+  }
 
   if (activeClient) {
     const activeMac = activeClient.mac ?? "";

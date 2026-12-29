@@ -1,3 +1,4 @@
+import { portMbps } from "../../features/topology/PortHistory";
 import { tr } from "../../i18n/index.ts";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -88,8 +89,8 @@ export function HardwareRadioV5({
     if (!activePort || !s || s.points.length < 2) {
       return { down: [] as number[], up: [] as number[], labels: [] as string[], hasHistory: false };
     }
-    const rx = s.points.map((p) => +((p.rxBytes * 8) / 1e6 / Math.max(1, portStepSec)).toFixed(2));
-    const tx = s.points.map((p) => +((p.txBytes * 8) / 1e6 / Math.max(1, portStepSec)).toFixed(2));
+    const rx = s.points.map((p) => portMbps(p, "rxBytes", portStepSec));
+    const tx = s.points.map((p) => portMbps(p, "txBytes", portStepSec));
     const firstLbl = s.points[0]?.label?.trim();
     const midLbl = s.points[Math.floor(s.points.length / 2)]?.label?.trim();
     const totalMin = Math.round(((s.points.length - 1) * portStepSec) / 60);

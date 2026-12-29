@@ -244,7 +244,7 @@ function ClientMobileRow({
         : undefined;
       return (
         <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-          {total24 != null && total24 > 0.01 ? fmtGb(total24) : tr("离线")}
+          {total24 != null && total24 > 0.01 ? fmtGb(total24) : c.presenceUnknown ? tr("未知") : tr("离线")}
         </span>
       );
     }
@@ -540,7 +540,7 @@ export function ClientListView({
             )}
             {offlineRows.length > 0 && (
               <section className="flex flex-col gap-2">
-                <h2 className="px-1 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink-3)]">{tr("离线")}</h2>
+                <h2 className="px-1 text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink-3)]">{offlineRows.some((c) => c.presenceUnknown) ? tr("未确认在线") : tr("离线")}</h2>
                 <div className="u5-m-card divide-y divide-[var(--u5-hairline)]">
                   {offlineRows.map((c) => (
                     <ClientMobileRow
