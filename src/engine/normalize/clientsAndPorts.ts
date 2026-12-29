@@ -3,6 +3,7 @@ import type {
   AccessBand,
   ApRadioNode,
   ClientDevice,
+  ClientRate,
   ConnectionType,
   DeviceKind,
   EthernetPort,
@@ -219,6 +220,14 @@ export function normalizeClients(
 
   const rawClients = Array.isArray(live.clients) ? live.clients : [];
   const nextClients: ClientDevice[] = [];
+  // Convert collector time to the browser clock once, on receipt. Remounting
+  // the list or returning from the background must not renew an old sample.
+  const receivedAt = Date.now();
+  const offset = receivedAt - (finiteNum(live.clientRatesAt) ?? receivedAt);
+  const timedRate = (rate: ClientRate | undefined, ttl: number) => {
+    if (!rate || !(rate.start < rate.end) || rate.end + offset > receivedAt) return undefined;
+    return { ...rate, expiresAt: rate.end + offset + ttl };
+  };
   const sameSample = finiteNum(live.timestamp) === base.sampledAt;
 
   for (const c of rawClients) {
@@ -314,6 +323,10 @@ export function normalizeClients(
       presenceUnknown: c.online == null,
       online,
       uptimeSec: uptimeSec !== undefined && uptimeSec > 0 ? uptimeSec : undefined,
+      rates: c.rates && {
+        recent: timedRate(c.rates.recent, 61 * 60_000),
+        openClash: online ? timedRate(c.rates.openClash, 20_000) : undefined,
+      },
       rxMbps,
       txMbps,
       totalRxGb: apTotals ? finiteNum(c.totalRxGb) : undefined,

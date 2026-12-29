@@ -105,3 +105,60 @@ func TestHistoryUsesCoverageTimeAndPrefersArchives(t *testing.T) {
 		t.Fatalf("archive overlap must not add sampled totals: %+v (%v)", got, err)
 	}
 }
+
+func TestLatestClientRatesUseActualIntervalAndNeverBackfill(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "rates.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	start := time.Date(2026, 12, 27, 12, 0, 0, 0, Beijing)
+	for i, up := range []uint64{5, 75000005, 75000005, 1} {
+		at := start.Add(time.Duration(i) * 10 * time.Minute)
+		if err := Capture(t.Context(), db, at, sampleCSV(up, 12), testCIDRs(t), 90); err != nil {
+			t.Fatal(err)
+		}
+		rates, err := LatestClientRates(t.Context(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i != 1 {
+			if len(rates) != 0 {
+				t.Fatalf("step %d backfilled rates", i)
+			}
+			continue
+		}
+		r := rates["02:00:00:00:00:01"]
+		if r == nil || r.Start != start.UnixMilli() || r.End != at.UnixMilli() || r.TxMbps == nil || *r.TxMbps != 1 || r.RxMbps == nil || *r.RxMbps != 0 {
+			t.Fatalf("unexpected interval: %+v", r)
+		}
+	}
+}
+
+func TestIdleRatesOnlyWithVerifiedCapture(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "rates.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	at := time.Date(2026, 12, 27, 12, 0, 0, 0, Beijing)
+	for i, up := range []uint64{1, 2, 2} {
+		body := append(sampleCSV(up, 1), []byte("ipv4\ttcp\t443\t02:00:00:00:00:02\t192.0.2.6\t1\t42\t23\n")...)
+		rates, err := CaptureWithRates(t.Context(), db, at.Add(time.Duration(i)*LiveInterval), body, testCIDRs(t), 90)
+		if err != nil {
+			t.Fatal(err)
+		}
+		idle := rates["02:00:00:00:00:02"]
+		if i == 1 {
+			if idle == nil || idle.TxMbps == nil || *idle.TxMbps != 0 || idle.RxMbps == nil || *idle.RxMbps != 0 {
+				t.Fatal("missing measured zero")
+			}
+		} else if len(rates) != 0 {
+			t.Fatal("baseline or frozen capture returned rates")
+		}
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM usage").Scan(&count); err != nil || count != 1 {
+		t.Fatal("idle devices must not grow the usage archive")
+	}
+}

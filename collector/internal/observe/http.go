@@ -556,7 +556,7 @@ func proxySourceIP(raw string) string {
 	if err != nil {
 		return ""
 	}
-	return addr.String()
+	return addr.Unmap().String()
 }
 
 func proxyFlowTarget(host, destination string) string {

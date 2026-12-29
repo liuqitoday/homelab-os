@@ -55,11 +55,22 @@ func macID(s string) string {
 	}
 	return m.String()
 }
-func leases(text string, at time.Time) map[string]Client {
+func leases(text string, at time.Time) (map[string]Client, map[string]string) {
+	// Keep the display address independent of all verified traffic sources.
+	owners := map[string]string{}
+	claimed := map[string]string{}
+	claim := func(ip, mac string) {
+		if other, seen := claimed[ip]; seen && other != mac {
+			claimed[ip] = ""
+			delete(owners, ip)
+		} else {
+			claimed[ip] = mac
+		}
+	}
 	result := map[string]Client{}
 	a, b, ok := strings.Cut(text, "__NEIGH__")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	for _, line := range strings.Split(a, "\n") {
 		f := strings.Fields(line)
@@ -71,6 +82,7 @@ func leases(text string, at time.Time) map[string]Client {
 		if mac == "" || e != nil || expires != 0 && expires < at.Unix() || net.ParseIP(f[2]) == nil {
 			continue
 		}
+		claim(net.ParseIP(f[2]).String(), mac)
 		c := Client{MAC: mac, IP: f[2]}
 		if f[3] != "*" {
 			c.Hostname = f[3]
@@ -86,10 +98,15 @@ func leases(text string, at time.Time) map[string]Client {
 		if mac == "" {
 			continue
 		}
+		ip := net.ParseIP(f[0]).String()
+		claim(ip, mac)
 		c := result[mac]
 		c.MAC = mac
 		state := f[len(f)-1]
 		if state == "REACHABLE" || state == "DELAY" || state == "PROBE" {
+			if claimed[ip] == mac {
+				owners[ip] = mac
+			}
 			online := true
 			c.Online = &online
 			if c.IP == "" || !strings.Contains(f[0], ":") {
@@ -100,7 +117,7 @@ func leases(text string, at time.Time) map[string]Client {
 		}
 		result[mac] = c
 	}
-	return result
+	return result, owners
 }
 
 type Rule struct {

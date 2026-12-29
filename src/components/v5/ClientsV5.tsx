@@ -1,11 +1,12 @@
 import { tr } from "../../i18n/index.ts";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { AuditWindow } from "../../features/clients/useClientLogs";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import type { ClientModalTab } from "./ClientDetailLogsPanel";
+import type { RateSource } from "../../features/clients/clientRates";
 import { ClientListView } from "../../features/clients/ClientListView";
 import { ClientDetailView } from "../../features/clients/ClientDetailView";
 import { useClientsHistory } from "../../features/clients/useClientsHistory";
@@ -39,6 +40,20 @@ const selectClientsSlice = (s: TelemetryState) => ({
   ispTimeline: s.snap.ispTimeline,
 });
 
+// Each source publishes one interval for the whole batch. No network reads.
+function useFreshInterval(deadline?: number) {
+  const subscribe = useCallback((notify: () => void) => {
+    if (!deadline || deadline <= Date.now()) return () => {};
+    const timer = window.setTimeout(notify, deadline - Date.now() + 1);
+    document.addEventListener("visibilitychange", notify);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", notify);
+    };
+  }, [deadline]);
+  return useSyncExternalStore(subscribe, () => deadline != null && Date.now() < deadline, () => false);
+}
+
 export function ClientsV5({
   snap: snapProp,
   live,
@@ -49,7 +64,7 @@ export function ClientsV5({
   onOpenFlows,
 }: ClientsV5Props) {
   const storeSlice = useTelemetrySlice(selectClientsSlice, shallowEqual);
-  const snap = useMemo<NetworkSnapshot>(
+  const raw = useMemo<NetworkSnapshot>(
     () =>
       snapProp ?? {
         ...BASE_SNAP,
@@ -66,6 +81,15 @@ export function ClientsV5({
       },
     [snapProp, storeSlice],
   );
+  const [source, setSource] = useState<RateSource>("recent");
+  const activeRate = raw.clients.find((c) => c.rates?.[source])?.rates?.[source];
+  const fresh = useFreshInterval(activeRate?.expiresAt);
+  const showRate = fresh && (source === "recent" || (live && raw.freshness === "live"));
+  const snap = useMemo(() => {
+    if (!activeRate || showRate) return raw;
+    return { ...raw, clients: raw.clients.map((c) => c.rates?.[source]
+      ? { ...c, rates: { ...c.rates, [source]: undefined } } : c) };
+  }, [raw, source, activeRate, showRate]);
   const compact = useCompactLayout();
   const [modalTab, setModalTab] = useState<ClientModalTab>("overview");
   const [tpWindow, setTpWindow] = useState<AuditWindow>("24h");
@@ -122,6 +146,7 @@ export function ClientsV5({
     return (
       <div role="tabpanel" aria-label={tr("终端详情")} className="flex min-h-0 flex-1 flex-col">
         <ClientDetailView
+          source={source}
           client={activeClient}
           snap={snap}
           compact={compact}
@@ -153,6 +178,8 @@ export function ClientsV5({
   return (
     <div role="tabpanel" aria-label={tr("网络终端")} className="flex min-h-0 flex-1 flex-col">
       <ClientListView
+        source={source}
+        onSourceChange={setSource}
         snap={snap}
         compact={compact}
         selectedClientId={selectedClientId}

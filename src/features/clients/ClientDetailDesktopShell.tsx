@@ -102,27 +102,31 @@ export function ClientDetailDesktopShell({
         </div>
 
         <div className="hidden shrink-0 items-center gap-5 lg:flex">
-          <div className="text-right">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-              {tr("实时速率")}
-            </div>
-            <div className="u5-mono mt-0.5 flex items-center gap-2 text-[length:var(--u5-fs-base)] font-semibold">
-              <span className="text-[var(--rate-up)]">
-                ↑ {fmtCompactRate(client.txMbps)}
-              </span>
-              <span className="text-[var(--rate-down)]">
-                ↓ {fmtCompactRate(client.rxMbps)}
-              </span>
-            </div>
-          </div>
-          <div className="h-7 w-px bg-[var(--u5-hairline)]" />
-          <div className="text-right">
-            <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("累计吞吐")}</div>
-            <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
-              ↑ {fmtGb(client.totalTxGb)} / ↓ {fmtGb(client.totalRxGb)}
-            </div>
-          </div>
-          <div className="h-7 w-px bg-[var(--u5-hairline)]" />
+          {!client.rates && (
+            <>
+              <div className="text-right">
+                <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+                  {tr("实时速率")}
+                </div>
+                <div className="u5-mono mt-0.5 flex items-center gap-2 text-[length:var(--u5-fs-base)] font-semibold">
+                  <span className="text-[var(--rate-up)]">
+                    ↑ {fmtCompactRate(client.txMbps)}
+                  </span>
+                  <span className="text-[var(--rate-down)]">
+                    ↓ {fmtCompactRate(client.rxMbps)}
+                  </span>
+                </div>
+              </div>
+              <div className="h-7 w-px bg-[var(--u5-hairline)]" />
+              <div className="text-right">
+                <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("累计吞吐")}</div>
+                <div className="u5-mono mt-0.5 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ink)]">
+                  ↑ {fmtGb(client.totalTxGb)} / ↓ {fmtGb(client.totalRxGb)}
+                </div>
+              </div>
+              <div className="h-7 w-px bg-[var(--u5-hairline)]" />
+            </>
+          )}
           <div className="text-right">
             <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("接入质量")}</div>
             <div className="u5-mono mt-0.5 inline-flex items-center gap-1 text-[length:var(--u5-fs-base)] font-semibold text-[var(--u5-ok)]">

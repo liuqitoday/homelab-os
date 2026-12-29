@@ -1,3 +1,4 @@
+import { formatClientRate, rateWindow, type RateSource } from "./clientRates";
 import { tr } from "../../i18n/index.ts";
 import { IconChevronRight as ChevronRight } from "../../components/v5/KubaiIcons";
 import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
@@ -19,6 +20,7 @@ import { formatBandLabel, formatPolicyLabel } from "./useClientsHistory";
 import type { AuditWindow } from "./useClientLogs";
 
 interface ClientDetailViewProps {
+  source: RateSource;
   client: ClientDevice;
   snap: NetworkSnapshot;
   compact: boolean;
@@ -330,6 +332,7 @@ function ClientProfileSection({
 }
 
 export function ClientDetailView({
+  source,
   client,
   snap,
   compact,
@@ -351,6 +354,7 @@ export function ClientDetailView({
   const bandLabel = formatBandLabel(client);
   const policyLabel = formatPolicyLabel(client.policy);
 
+  const measured = client.rates?.[source];
   const pts = activeSeries?.points ?? [];
   const hasPersisted = pts.length > 0;
   const downSeries = hasPersisted ? pts.map((p) => p.downMbps) : client.historyRx;
@@ -388,6 +392,18 @@ export function ClientDetailView({
             onWindowChange={onWindowChange}
           />
         )}
+        {client.rates && (
+          <div className="u5-m-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-[length:var(--u5-fs-sm)]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>{source === "recent" ? tr("近期均速") : tr("仅 OpenClash 可见连接")}</span>
+              <span className="u5-mono text-[var(--u5-ink-2)]">{rateWindow(measured)}</span>
+            </div>
+            <div className="u5-mono flex gap-4 whitespace-nowrap">
+              <span className="text-[var(--rate-up)]">↑ {formatClientRate(measured?.txMbps)}</span>
+              <span className="text-[var(--rate-down)]">↓ {formatClientRate(measured?.rxMbps)}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       {modalTab !== "overview" ? (
@@ -420,14 +436,14 @@ export function ClientDetailView({
             >
               <div className="mb-3 flex flex-col gap-2 text-[length:var(--u5-fs-base)] md:flex-row md:flex-wrap md:items-center md:justify-between">
                 <span className="shrink-0 whitespace-nowrap text-[length:var(--u5-fs-md)] font-semibold text-[var(--u5-ink)]">
-                  {tr("实时与近期吞吐")}
+                  {client.rates ? tr("时段流量") : tr("实时与近期吞吐")}
                 </span>
                 <span className="u5-mono grid grid-cols-2 gap-2 text-[length:var(--u5-fs-sm)] md:flex md:items-center md:gap-4">
                   <span className="whitespace-nowrap text-[var(--rate-up)]">
-                    {tr("上行 {0} ({1})", fmtGb(winUpGb), fmtCompactRate(client.txMbps))}
+                    {client.rates ? tr("上传 {0}", fmtGb(winUpGb)) : tr("上行 {0} ({1})", fmtGb(winUpGb), fmtCompactRate(client.txMbps))}
                   </span>
                   <span className="whitespace-nowrap text-right text-[var(--rate-down)] md:text-left">
-                    {tr("下行 {0} ({1})", fmtGb(winDownGb), fmtCompactRate(client.rxMbps))}
+                    {client.rates ? tr("下载 {0}", fmtGb(winDownGb)) : tr("下行 {0} ({1})", fmtGb(winDownGb), fmtCompactRate(client.rxMbps))}
                   </span>
                 </span>
               </div>

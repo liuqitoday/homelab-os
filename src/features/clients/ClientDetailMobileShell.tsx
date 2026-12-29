@@ -112,15 +112,15 @@ export function ClientDetailMobileShell({
               <span className="truncate text-[var(--u5-ink-2)]">{client.mac || "—"}</span>
             </div>
 
-            <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)]">
-              <span className="flex items-center gap-3 font-medium">
+            {(!client.rates || client.experiencePct != null) && <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)]">
+              {!client.rates && <span className="flex items-center gap-3 font-medium">
                 <span className="text-[var(--rate-up)]">↑ {fmtCompactRate(client.txMbps)}</span>
                 <span className="text-[var(--rate-down)]">↓ {fmtCompactRate(client.rxMbps)}</span>
-              </span>
+              </span>}
               <span className="text-[var(--u5-ink-2)]">
                 {client.experiencePct != null ? tr("质量 {0}%", client.experiencePct) : bandLabel}
               </span>
-            </div>
+            </div>}
 
             <div className="u5-mono flex items-center justify-between gap-2 text-[length:var(--u5-fs-sm)]">
               <span className="text-[var(--u5-ink-2)]">

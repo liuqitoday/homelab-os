@@ -44,13 +44,19 @@ func (m *Monitor) Run(ctx context.Context, db *sql.DB, cidrs []*net.IPNet, reten
 	}
 	if !last.IsZero() {
 		m.checks.traffic.set(last, true)
+		m.loadRecentRates(ctx, db)
 	}
 	m.runArchive(ctx, last, func(at time.Time) error {
 		data, err := m.Config.Gateway.read(ctx, archive)
 		if err != nil {
 			return err
 		}
-		return traffic.Capture(ctx, db, at, data, cidrs, retention)
+		rates, err := traffic.CaptureWithRates(ctx, db, at, data, cidrs, retention)
+		if err != nil {
+			return err
+		}
+		m.recentRates.Store(&rates)
+		return nil
 	})
 }
 
@@ -81,4 +87,15 @@ func (m *Monitor) runArchive(ctx context.Context, last time.Time, capture func(t
 		}
 		timer.Reset(time.Until(due))
 	}
+}
+
+// Restore the latest persisted deltas only at startup.
+func (m *Monitor) loadRecentRates(ctx context.Context, db *sql.DB) {
+	rates, err := traffic.LatestClientRates(ctx, db)
+	if err != nil {
+		log.Print("recent client rates unavailable")
+		m.recentRates.Store(nil)
+		return
+	}
+	m.recentRates.Store(&rates)
 }

@@ -1,6 +1,10 @@
 import { tr } from "../../i18n/index.ts";
+import { clientRate, compareClients, formatClientRate, rateWindow, type ClientSort, type RateSource } from "./clientRates";
 import { useMemo, useState } from "react";
 import {
+  IconSettings,
+  IconArrowDown,
+  IconArrowUp,
   IconChevronRight as ChevronRight,
   IconTimeMachine as TimeMachine,
   IconSearch as Search,
@@ -13,6 +17,8 @@ import { CapsuleSeg, InlineSparkline, MobileGlassHeader, OutlineSeg, SignalBars,
 interface ClientListViewProps {
   snap: NetworkSnapshot;
   compact: boolean;
+  source: RateSource;
+  onSourceChange: (source: RateSource) => void;
   selectedClientId: string | null;
   onOpenTimeline?: () => void;
   onSelectClient: (id: string) => void;
@@ -84,14 +90,30 @@ function formatMobileBand(c: ClientDevice): string {
   return c.band ? c.band.toUpperCase() : "";
 }
 
+function RatePair({ client, source }: { client: ClientDevice; source: RateSource }) {
+  const rate = clientRate(client, source);
+  return (
+    <div className="u5-mono flex min-w-[76px] shrink-0 flex-col whitespace-nowrap text-[length:var(--u5-fs-sm)] leading-[1.4]">
+      <span className="text-[var(--rate-up)]">↑ {formatClientRate(rate?.txMbps)}</span>
+      <span className="text-[var(--rate-down)]">↓ {formatClientRate(rate?.rxMbps)}</span>
+    </div>
+  );
+}
+
 function ClientTableRow({
   client: c,
+  source,
+  showTotals,
+  showPolicy,
   apNodes,
   isSelected,
   isPaused,
   onSelect,
 }: {
   client: ClientDevice;
+  source: RateSource;
+  showTotals: boolean;
+  showPolicy: boolean;
   apNodes: ApRadioNode[];
   isSelected: boolean;
   isPaused: boolean;
@@ -133,12 +155,12 @@ function ClientTableRow({
         </div>
       </td>
       <td>
-        <div className="u5-mono font-medium text-[var(--u5-blue)]">{c.ip}</div>
+        <div className="u5-mono break-all font-medium text-[var(--u5-blue)]">{c.ip || "—"}</div>
         {c.fixedIp && <div className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">{tr("固定 IP")}</div>}
       </td>
       <td>
-        <div className="text-[var(--u5-ink)]">{uplinkText || "—"}</div>
-        <div className="u5-mono text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+        <div className="truncate text-[var(--u5-ink)]">{uplinkText || "—"}</div>
+        <div className="u5-mono truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
           {c.band === "wired"
             ? typeof linkSpeed === "number" && linkSpeed > 0
               ? tr("有线 {0}", linkSpeed >= 1000 ? `${linkSpeed / 1000}GbE` : `${linkSpeed}M`)
@@ -153,20 +175,21 @@ function ClientTableRow({
                 ? c.band.toUpperCase()
                 : "—"}
         </div>
+        {c.band !== "wired" && linkSpeed != null && <div className="u5-mono text-[11px] text-[var(--u5-ink-3)]">{tr("协商速率 {0}", linkSpeed + " Mbps")}</div>}
       </td>
       <td className="u5-mono">
         {c.band === "wired" ? (
-          <span className="text-[var(--u5-ink-2)]">{tr("100% 有线")}</span>
+          <span className="text-[var(--u5-ink-2)]">{tr("有线")}</span>
         ) : typeof c.signalDbm === "number" && c.signalDbm < 0 ? (
           <span className={`inline-flex items-center font-medium ${wifiSignalTextClass(c.signalDbm)}`}>
             <SignalBars dbm={c.signalDbm} />
             {c.signalDbm} dBm
           </span>
         ) : (
-          <span className="text-[var(--u5-ink-3)]">-</span>
+          <span className="text-[var(--u5-ink-3)]">—</span>
         )}
       </td>
-      <td>
+      {showPolicy && <td>
         <span
           className={`text-[length:var(--u5-fs-sm)] ${
             c.policy === "rule"
@@ -186,21 +209,18 @@ function ClientTableRow({
                 ? c.policy.toUpperCase()
                 : "—"}
         </span>
-      </td>
+      </td>}
       <td className="u5-mono text-[length:var(--u5-fs-sm)]">
-        {c.online ? (
-          <div className="flex items-center gap-2">
-            <InlineSparkline values={c.historyRx} upValues={c.historyTx ?? []} width={68} height={26} />
-            <div className="flex min-w-[54px] flex-col leading-[1.35]">
-              <span className="text-[var(--rate-up)]">↑ {fmtCompactRate(c.txMbps)}</span>
-              <span className="text-[var(--rate-down)]">↓ {fmtCompactRate(c.rxMbps)}</span>
+        <div className="flex items-center gap-2">
+          {!c.rates && c.online && (
+            <div className="hidden xl:block">
+              <InlineSparkline values={c.historyRx} upValues={c.historyTx ?? []} width={68} height={26} />
             </div>
-          </div>
-        ) : (
-          <span className="text-[var(--u5-ink-3)]">-</span>
-        )}
+          )}
+          <RatePair client={c} source={source} />
+        </div>
       </td>
-      <td>
+      {showTotals && <td>
         {has24 ? (
           <div className="u5-mono flex flex-col items-end text-[length:var(--u5-fs-sm)] leading-[1.35]">
             <span className="text-[var(--u5-ink-2)]">
@@ -215,18 +235,20 @@ function ClientTableRow({
         ) : (
           <div className="u5-mono text-right text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">—</div>
         )}
-      </td>
+      </td>}
     </tr>
   );
 }
 
 function ClientMobileRow({
   client: c,
+  source,
   apNodes,
   isPaused,
   onSelect,
 }: {
   client: ClientDevice;
+  source: RateSource;
   apNodes: ApRadioNode[];
   isPaused: boolean;
   onSelect: () => void;
@@ -235,54 +257,15 @@ function ClientMobileRow({
   const uplinkText = resolveClientUplink(c, apNodes);
   const shortAp = shortenApName(uplinkText);
   const bandText = formatMobileBand(c);
-  const mobileSub = [bandText, shortAp].filter(Boolean).join(" / ") || c.mac || "";
-  const rightMetric = (() => {
-    if (!c.online) {
-      const hasTotal = typeof c.totalRxGb === "number" || typeof c.totalTxGb === "number";
-      const total24 = hasTotal
-        ? (typeof c.totalRxGb === "number" ? c.totalRxGb : 0) + (typeof c.totalTxGb === "number" ? c.totalTxGb : 0)
-        : undefined;
-      return (
-        <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
-          {total24 != null && total24 > 0.01 ? fmtGb(total24) : c.presenceUnknown ? tr("未知") : tr("离线")}
-        </span>
-      );
-    }
-    if (c.band === "wired") {
-      const speed = c.linkSpeedMbps;
-      const is25g = typeof speed === "number" && speed >= 2500;
-      return (
-        <span
-          className={`u5-mono text-[length:var(--u5-fs-base)] font-medium ${
-            is25g ? "text-[var(--u5-port-25g)]" : "text-[var(--u5-port-1g)]"
-          }`}
-        >
-          {is25g ? "2.5GbE" : typeof speed === "number" && speed >= 1000 ? "GbE" : tr("有线")}
-        </span>
-      );
-    }
-    if (typeof c.signalDbm === "number" && c.signalDbm < 0) {
-      return (
-        <span className={`u5-mono text-[length:var(--u5-fs-base)] font-medium ${wifiSignalTextClass(c.signalDbm)}`}>
-          {c.signalDbm} dBm
-        </span>
-      );
-    }
-    const liveRate =
-      (typeof c.rxMbps === "number" && Number.isFinite(c.rxMbps) ? c.rxMbps : 0) +
-      (typeof c.txMbps === "number" && Number.isFinite(c.txMbps) ? c.txMbps : 0);
-    if (liveRate >= 0.05) {
-      return <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)]">{fmtCompactRate(liveRate)}</span>;
-    }
-    if (bandText) return null;
-    return <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">—</span>;
-  })();
+  const signal = c.online && c.signalDbm != null && c.signalDbm < 0 ? c.signalDbm + " dBm" : "";
+  const link = c.linkSpeedMbps != null ? c.linkSpeedMbps + " Mbps" : "";
+  const mobileSub = [bandText, signal, shortAp].filter(Boolean).join(" / ") || c.mac || "—";
 
   return (
     <button
       type="button"
       onClick={onSelect}
-      className="flex min-h-[58px] w-full items-center gap-3 px-4 py-2.5 text-left active:bg-[var(--u5-hover)]"
+      className="flex min-h-[58px] w-full items-center gap-2 px-3 py-2.5 text-left active:bg-[var(--u5-hover)]"
     >
       <div
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--u5-r-ctrl)] bg-[var(--u5-subtle)] ${
@@ -302,10 +285,15 @@ function ClientMobileRow({
         </div>
         <div className="mt-0.5 truncate text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
           {mobileSub}
+          {link && <div>{tr("协商速率 {0}", link)}</div>}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        {rightMetric}
+        {!c.online && !c.rates ? (
+          <span className="u5-mono text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-3)]">
+            {c.totalRxGb != null && c.totalTxGb != null ? fmtGb(c.totalRxGb + c.totalTxGb) : c.presenceUnknown ? tr("未知") : tr("离线")}
+          </span>
+        ) : <RatePair client={c} source={source} />}
         <ChevronRight size={15} className="text-[var(--u5-ink-3)]" />
       </div>
     </button>
@@ -317,13 +305,24 @@ type ClientScope = "all" | "online" | "5g" | "2.4g" | "wired";
 export function ClientListView({
   snap,
   compact,
+  source,
+  onSourceChange,
   selectedClientId,
   onOpenTimeline,
   onSelectClient,
 }: ClientListViewProps) {
   const [scope, setScope] = useState<ClientScope>("all");
   const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<"traffic" | "rate" | "name">("traffic");
+  const scopedRates = snap.clients.some((c) => c.rates);
+  const [preferredSort, setSortBy] = useState<ClientSort>();
+  const [sorting, setSorting] = useState(false);
+  const [ascending, setAscending] = useState(false);
+  const windowRate = snap.clients.find((c) => c.rates?.[source])?.rates?.[source];
+  const showTotals = !scopedRates || snap.clients.some((c) => c.totalTxGb != null || c.totalRxGb != null);
+  const sortBy = preferredSort && (preferredSort !== "traffic" || showTotals)
+    ? preferredSort : scopedRates ? "rxMbps" : "traffic";
+  const showPolicy = !scopedRates || snap.clients.some((c) => c.policy);
+  const label = !scopedRates ? tr("实时速率") : source === "recent" ? tr("近期均速") : tr("OpenClash 实时");
 
   const counts = useMemo(() => {
     const all = snap.clients.length;
@@ -348,23 +347,8 @@ export function ClientListView({
         }
         return true;
       })
-      .sort((a, b) => {
-        if (a.online !== b.online) return a.online ? -1 : 1;
-        if (sortBy === "rate") {
-          const score = (x: ClientDevice) =>
-            typeof x.rxMbps === "number" || typeof x.txMbps === "number"
-              ? (typeof x.rxMbps === "number" ? x.rxMbps : 0) + (typeof x.txMbps === "number" ? x.txMbps : 0)
-              : -1;
-          return score(b) - score(a);
-        }
-        if (sortBy === "name") return (a.alias || a.name).localeCompare(b.alias || b.name, "zh-CN");
-        const traffic = (x: ClientDevice) =>
-          typeof x.totalRxGb === "number" || typeof x.totalTxGb === "number"
-            ? (typeof x.totalRxGb === "number" ? x.totalRxGb : 0) + (typeof x.totalTxGb === "number" ? x.totalTxGb : 0)
-            : -1;
-        return traffic(b) - traffic(a);
-      });
-  }, [snap.clients, scope, query, sortBy]);
+      .sort((a, b) => compareClients(a, b, sortBy, ascending, source));
+  }, [snap.clients, scope, query, sortBy, ascending, source]);
 
   const isClientPaused = (c: ClientDevice) => Boolean(c.internetPaused);
 
@@ -372,7 +356,7 @@ export function ClientListView({
   const offlineRows = filtered.filter((c) => !c.online);
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 lg:gap-6 lg:px-8 lg:py-6">
+    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-[14px] py-4 md:px-5 md:py-5">
       <div className="flex flex-col gap-3 md:hidden">
         <MobileGlassHeader
           title={tr("网络终端")}
@@ -466,27 +450,59 @@ export function ClientListView({
           <span>
             {tr("全网下行")}{" "}<strong className="font-medium text-[var(--rate-down)]">{fmtCompactRate(snap.router.wan1DownMbps)}</strong>
           </span>
-          <button
-            type="button"
-            onClick={() => setSortBy((s) => (s === "traffic" ? "rate" : s === "rate" ? "name" : "traffic"))}
-            className="font-medium text-[var(--u5-blue)] hover:underline"
-          >
-            {sortBy === "traffic" ? tr("按累计流量 ▾") : sortBy === "rate" ? tr("按实时速率 ▾") : tr("按名称排序 ▾")}
-          </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {scopedRates && (
+          <CapsuleSeg<RateSource>
+            ariaLabel={tr("速率来源")}
+            value={source}
+            onChange={onSourceChange}
+            options={[
+              { id: "recent", label: tr("近期均速") },
+              { id: "openClash", label: tr("OpenClash 实时") },
+            ]}
+          />
+        )}
+        {compact && (
+          <button type="button" className="u5-btn u5-btn-secondary u5-btn-icon" aria-label={tr("排序方式")}
+            aria-expanded={sorting} onClick={() => setSorting(!sorting)}>
+            <IconSettings size={16} />
+          </button>
+        )}
+        {(!compact || sorting) && <div className="flex w-full items-center justify-end gap-1 md:w-auto">
+          <select className="u5-input" aria-label={tr("设备排序")} value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as ClientSort)}>
+            <option value="rxMbps">{tr("下载")}</option>
+            <option value="txMbps">{tr("上传")}</option>
+            <option value="rate">{tr("合计速率")}</option>
+            {showTotals && <option value="traffic">{tr("累计流量")}</option>}
+            <option value="name">{tr("名称")}</option>
+          </select>
+          <button type="button" className="u5-btn u5-btn-secondary u5-btn-icon" aria-label={ascending ? tr("降序") : tr("升序")} onClick={() => setAscending(!ascending)}>
+            {ascending ? <IconArrowUp size={15} /> : <IconArrowDown size={15} />}
+          </button>
+        </div>}
+        {scopedRates && (
+          <div className="flex w-full flex-wrap items-center justify-between gap-1 text-[length:var(--u5-fs-sm)] text-[var(--u5-ink-2)] md:order-[-1] md:w-auto md:gap-3">
+            <span>{source === "recent" ? tr("网关统计，含拦截尝试") : tr("仅 OpenClash 可见连接")}</span>
+            <span className="u5-mono">{windowRate ? rateWindow(windowRate) : tr("暂无采样")}</span>
+          </div>
+        )}
       </div>
 
       {!compact && (
         <div className="overflow-x-auto">
           <table className="u5-tbl w-full table-fixed">
             <colgroup>
-              <col style={{ width: "30%" }} />
-              <col style={{ width: "12%" }} />
-              <col style={{ width: "16%" }} />
-              <col style={{ width: "10%" }} />
-              <col style={{ width: "9%" }} />
-              <col style={{ width: "13%" }} />
-              <col style={{ width: "10%" }} />
+              <col />
+              <col style={{ width: showTotals ? "15%" : "17%" }} />
+              <col style={{ width: showTotals ? "14%" : "17%" }} />
+              <col style={{ width: showTotals ? "12%" : "15%" }} />
+              {showPolicy && <col style={{ width: "9%" }} />}
+              <col style={{ width: showTotals ? "14%" : "17%" }} />
+              {showTotals && <col style={{ width: "10%" }} />}
             </colgroup>
             <thead>
               <tr>
@@ -494,9 +510,9 @@ export function ClientListView({
                 <th>{tr("IP 地址")}</th>
                 <th>{tr("接入上联")}</th>
                 <th>{tr("信号体验")}</th>
-                <th>{tr("代理出口")}</th>
-                <th>{tr("实时速率")}</th>
-                <th className="text-right">{tr("累计流量")}</th>
+                {showPolicy && <th>{tr("代理出口")}</th>}
+                <th>{label}</th>
+                {showTotals && <th className="text-right">{tr("累计流量")}</th>}
               </tr>
             </thead>
             <tbody>
@@ -504,7 +520,10 @@ export function ClientListView({
                 <ClientTableRow
                   key={c.id}
                   client={c}
+                  source={source}
                   apNodes={snap.apNodes}
+                  showTotals={showTotals}
+                  showPolicy={showPolicy}
                   isSelected={c.id === selectedClientId}
                   isPaused={isClientPaused(c)}
                   onSelect={() => onSelectClient(c.id)}
@@ -530,6 +549,7 @@ export function ClientListView({
                     <ClientMobileRow
                       key={c.id}
                       client={c}
+                      source={source}
                       apNodes={snap.apNodes}
                       isPaused={isClientPaused(c)}
                       onSelect={() => onSelectClient(c.id)}
@@ -546,6 +566,7 @@ export function ClientListView({
                     <ClientMobileRow
                       key={c.id}
                       client={c}
+                      source={source}
                       apNodes={snap.apNodes}
                       isPaused={isClientPaused(c)}
                       onSelect={() => onSelectClient(c.id)}

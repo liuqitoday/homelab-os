@@ -7,23 +7,27 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"homelab-os/collector/internal/traffic"
 )
 
 type Client struct {
-	Wireless     bool     `json:"wireless"`
-	Identified   bool     `json:"identified"`
-	Interface    string   `json:"interface"`
-	MAC          string   `json:"mac"`
-	IP           string   `json:"ip"`
-	Hostname     string   `json:"hostname"`
-	Band         string   `json:"band"`
-	Online       *bool    `json:"online"`
-	Signal       *int     `json:"signal"`
-	Noise        *int     `json:"noise"`
-	SNR          *int     `json:"snr"`
-	Rx           *float64 `json:"rx"`
-	Tx           *float64 `json:"tx"`
-	ConnectedSec *int64   `json:"connectedSec"`
+	RecentRate   *traffic.ClientRate `json:"-"`
+	VisibleRate  *traffic.ClientRate `json:"-"`
+	Wireless     bool                `json:"wireless"`
+	Identified   bool                `json:"identified"`
+	Interface    string              `json:"interface"`
+	MAC          string              `json:"mac"`
+	IP           string              `json:"ip"`
+	Hostname     string              `json:"hostname"`
+	Band         string              `json:"band"`
+	Online       *bool               `json:"online"`
+	Signal       *int                `json:"signal"`
+	Noise        *int                `json:"noise"`
+	SNR          *int                `json:"snr"`
+	Rx           *float64            `json:"rx"`
+	Tx           *float64            `json:"tx"`
+	ConnectedSec *int64              `json:"connectedSec"`
 }
 
 // Radio describes one iwinfo interface. Some vendor images expose several

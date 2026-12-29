@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"homelab-os/collector/internal/observe"
+	"homelab-os/collector/internal/traffic"
 )
 
 const (
@@ -84,22 +85,28 @@ type APNode struct {
 	BackhaulSignal *float64 `json:"backhaulSignalDbm,omitempty"`
 }
 
+type ClientRates struct {
+	Recent    *traffic.ClientRate `json:"recent,omitempty"`
+	OpenClash *traffic.ClientRate `json:"openClash,omitempty"`
+}
+
 type Client struct {
-	MAC           string   `json:"mac"`
-	IP            string   `json:"ip"`
-	Hostname      string   `json:"hostname"`
-	Alias         string   `json:"alias,omitempty"`
-	Model         string   `json:"model,omitempty"`
-	Online        *bool    `json:"online"`
-	Interface     string   `json:"iface,omitempty"`
-	Band          string   `json:"band,omitempty"`
-	SSID          string   `json:"ssid,omitempty"`
-	UplinkNode    string   `json:"uplinkNode,omitempty"`
-	APNodeID      string   `json:"apNodeId,omitempty"`
-	SignalDbm     *int     `json:"signalDbm,omitempty"`
-	SNR           *int     `json:"snr,omitempty"`
-	LinkSpeedMbps *float64 `json:"linkSpeedMbps,omitempty"`
-	UptimeSec     *int64   `json:"uptimeSec,omitempty"`
+	Rates         ClientRates `json:"rates"`
+	MAC           string      `json:"mac"`
+	IP            string      `json:"ip"`
+	Hostname      string      `json:"hostname"`
+	Alias         string      `json:"alias,omitempty"`
+	Model         string      `json:"model,omitempty"`
+	Online        *bool       `json:"online"`
+	Interface     string      `json:"iface,omitempty"`
+	Band          string      `json:"band,omitempty"`
+	SSID          string      `json:"ssid,omitempty"`
+	UplinkNode    string      `json:"uplinkNode,omitempty"`
+	APNodeID      string      `json:"apNodeId,omitempty"`
+	SignalDbm     *int        `json:"signalDbm,omitempty"`
+	SNR           *int        `json:"snr,omitempty"`
+	LinkSpeedMbps *float64    `json:"linkSpeedMbps,omitempty"`
+	UptimeSec     *int64      `json:"uptimeSec,omitempty"`
 }
 
 type Docker struct {
@@ -135,6 +142,7 @@ type Mihomo struct {
 }
 
 type TelemetryPayload struct {
+	ClientRatesAt   int64                           `json:"clientRatesAt,omitempty"`
 	Sources         map[string]observe.SourceStatus `json:"sources,omitempty"`
 	Mode            string                          `json:"mode"`
 	Compact         bool                            `json:"compact,omitempty"`
@@ -187,6 +195,9 @@ func Telemetry(state observe.State, cfg observe.Config, opt Options) TelemetryPa
 		}
 		if apMAC != "" && strings.EqualFold(client.MAC, apMAC) && state.AccessPoint != nil {
 			item.Model = state.AccessPoint.Model
+		}
+		if payload.ClientRatesAt == 0 && (item.Rates.Recent != nil || item.Rates.OpenClash != nil) {
+			payload.ClientRatesAt = time.Now().UnixMilli()
 		}
 		payload.Clients = append(payload.Clients, *item)
 	}
@@ -389,6 +400,7 @@ func mapClient(
 		uplink = "router"
 	}
 	item := &Client{
+		Rates:      ClientRates{Recent: client.RecentRate, OpenClash: client.VisibleRate},
 		MAC:        client.MAC,
 		IP:         client.IP,
 		Hostname:   client.Hostname,

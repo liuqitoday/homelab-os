@@ -56,6 +56,10 @@ type Monitor struct {
 	archiveWake       chan struct{}
 
 	leased, wifi   map[string]Client
+	recentRates    atomic.Pointer[map[string]*traffic.ClientRate]
+	gatewayOwners  map[string]string
+	clientOwners   map[string]string
+	visibleRates   map[string]*traffic.ClientRate
 	proxyPrevious  *proxyTrafficSnapshot
 	proxyCache     proxyMetadata
 	proxyRates     []*Rate
@@ -261,7 +265,7 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 	run(gatewayProbe, 30, func() {
 		old := s.Gateway
 		s.Gateway = nil
-		m.leased = nil
+		m.leased, m.gatewayOwners = nil, nil
 		s.ClientsOK = false
 		body, _ := c.Gateway.read(ctx, clients)
 		gatewayRead = true
@@ -270,9 +274,9 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 		s.WANStatus = parseWAN(wan)
 		data, h, ok := strings.Cut(head, "__HEALTH__")
 		if ok {
-			leases := leases(data, now)
+			leases, owners := leases(data, now)
 			if leases != nil && !strings.Contains(data, "__LEASE_ERROR__") {
-				m.leased = leases
+				m.leased, m.gatewayOwners = leases, owners
 				s.ClientsOK = true
 			}
 			s.Gateway = health(h, old)
@@ -338,6 +342,7 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 			}
 		}
 	})
+	previous := m.proxyPrevious
 	var cur *proxyTrafficSnapshot
 	var proxyRead bool
 	run(4, 10, func() {
@@ -390,6 +395,7 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 		applyRates()
 	}
 	m.merge()
+	m.updateClientRates(previous, cur, proxyRead, time.Now())
 	if gatewayRead && ctx.Err() == nil && s.ClientsOK && (c.AccessPoint.Address == "" || s.WirelessOK && now.Sub(m.last[radioProbe]) < time.Minute) {
 		batch.clients = s.Clients
 	}

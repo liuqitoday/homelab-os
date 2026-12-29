@@ -38,6 +38,20 @@ CREATE TABLE IF NOT EXISTS coverage_seconds(day TEXT PRIMARY KEY, seconds INTEGE
 // Keep one raw baseline. No sample or roll-up can survive without the matching
 // baseline commit. Never divide a long observation into synthetic readings.
 func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidrs []*net.IPNet, retention int) error {
+	return capture(ctx, db, stamp, body, cidrs, retention, nil)
+}
+
+// CaptureWithRates keeps verified zero deltas in memory only. The sparse
+// usage tables must not grow with every idle device in the monthly CSV.
+func CaptureWithRates(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidrs []*net.IPNet, retention int) (map[string]*ClientRate, error) {
+	rates := make(map[string]*ClientRate)
+	if err := capture(ctx, db, stamp, body, cidrs, retention, rates); err != nil {
+		return nil, err
+	}
+	return rates, nil
+}
+
+func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidrs []*net.IPNet, retention int, rates map[string]*ClientRate) error {
 	if retention < 1 || retention > 366 {
 		return ErrRange
 	}
@@ -90,6 +104,14 @@ func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 				var rows []raw
 				rows, kind = liveDifference(prior, cur, invalid)
 				if len(rows) != 0 {
+					// liveDifference removed all devices with discontinuities.
+					if rates != nil {
+						for key, old := range prior {
+							if _, ok := cur[key]; ok && validMAC(old.mac) && rates[old.mac] == nil {
+								rates[old.mac] = recentRate(start, now.Unix(), 0, 0)
+							}
+						}
+					}
 					up = new(uint64)
 					down = new(uint64)
 					for _, r := range rows {
@@ -110,6 +132,9 @@ func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 		return err
 	}
 	for _, d := range g.devices(Names{}) {
+		if rates != nil && validMAC(d.MAC) {
+			rates[d.MAC] = recentRate(start, now.Unix(), d.TX, d.RX)
+		}
 		ips, _ := json.Marshal(d.IPs)
 		if _, err = tx.ExecContext(ctx, "INSERT INTO usage VALUES(?,?,?,?,?,?,?)", now.Unix(), d.ID, d.MAC, string(ips), d.TX, d.RX, d.Conns); err != nil {
 			return err
@@ -137,6 +162,46 @@ func Capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 		}
 	}
 	return tx.Commit()
+}
+
+// ClientRate is scoped to one source and one measured interval (Unix ms).
+type ClientRate struct {
+	Start  int64    `json:"start"`
+	End    int64    `json:"end"`
+	TxMbps *float64 `json:"txMbps,omitempty"`
+	RxMbps *float64 `json:"rxMbps,omitempty"`
+}
+
+func recentRate(start, end int64, up, down uint64) *ClientRate {
+	bitsPerMbps := 1e6 * float64(end-start)
+	tx, rx := float64(up)*8/bitsPerMbps, float64(down)*8/bitsPerMbps
+	return &ClientRate{Start: start * 1000, End: end * 1000, TxMbps: &tx, RxMbps: &rx}
+}
+
+// LatestClientRates only reads the most recent capture, including when that
+// capture is a gap. Missing usage rows are not evidence of zero traffic.
+func LatestClientRates(ctx context.Context, db *sql.DB) (map[string]*ClientRate, error) {
+	rows, err := db.QueryContext(ctx, `SELECT start,stamp,mac,u.tx,u.rx FROM samples s JOIN usage u USING(stamp)
+ WHERE stamp=(SELECT max(stamp) FROM samples) AND kind IN ('sample','incomplete') AND mac<>''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]*ClientRate)
+	for rows.Next() {
+		var start, end int64
+		var mac string
+		var up, down uint64
+		if err := rows.Scan(&start, &end, &mac, &up, &down); err != nil {
+			return nil, err
+		}
+		elapsed := end - start
+		if !validMAC(mac) || elapsed < int64(MinInterval/time.Second) || elapsed > int64(maxInterval/time.Second) {
+			continue
+		}
+		out[mac] = recentRate(start, end, up, down)
+	}
+	return out, rows.Err()
 }
 
 type Sample struct {

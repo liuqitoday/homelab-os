@@ -87,7 +87,16 @@ export type ProxyPolicy = "rule" | "direct" | "hk" | "jp" | "sg" | "tw" | "us-cl
 
 export type SecurityZoneId = "internal" | "iot" | "vpn" | "external" | "gateway";
 
+export interface ClientRate {
+  expiresAt?: number;
+  start: number;
+  end: number;
+  txMbps?: number;
+  rxMbps?: number;
+}
+
 export interface ClientDevice {
+  rates?: { recent?: ClientRate; openClash?: ClientRate };
   presenceUnknown?: boolean;
   id: string;
   name: string;

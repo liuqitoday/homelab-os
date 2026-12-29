@@ -157,6 +157,7 @@ export interface LiveTelemetryPayload {
   mode: "live";
   compact?: boolean;
   timestamp: number;
+  clientRatesAt?: number;
   activeApps?: ActiveAppsSummary;
   wanRates?: NetworkSnapshot["wanRates"];
   traffic24h?: NetworkSnapshot["traffic24h"];
@@ -239,6 +240,7 @@ export interface LiveTelemetryPayload {
     state?: string;
   }>;
   clients: Array<{
+    rates?: NetworkSnapshot["clients"][number]["rates"];
     mac: string;
     ip: string;
     hostname: string;
