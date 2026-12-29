@@ -41,6 +41,7 @@ func main() {
 	wan := flag.String("wan-interface", "", "WAN name for archive status comparison")
 	file := flag.String("config", "", "site JSON")
 	export := flag.String("export-preview", "", "export the latest validated snapshot and exit")
+	job := flag.String("traffic-job", "", "one-shot snapshot or backup (no HTTP listener)")
 	flag.Parse()
 	cfg := config{Listen: *addr, Database: *dbPath, ArchiveDir: *archive, LocalCIDRs: strings.Split(*cidrFlag, ","), RetentionDays: 90}
 	cfg.Sources.Interfaces.WAN = *wan
@@ -90,6 +91,20 @@ func main() {
 	if cfg.Sources.Gateway.Address != "" && len(cidrs) == 0 {
 		log.Fatal("local CIDRs required for live capture")
 	}
+	if *job != "" {
+		if cfg.NamesFile != observe.TrafficNames(cfg.Database) || cfg.ArchiveDir != "" {
+			log.Fatal("traffic jobs require private name map and completed archive migration")
+		}
+		if cfg.Sources.Gateway.Address == "" || *file == "" || *export != "" {
+			log.Fatal("traffic job requires configured gateway")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := cfg.Sources.RunTrafficJob(ctx, *job, cfg.Database, cidrs); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	db, e := traffic.Open(cfg.Database)
 	if e != nil {
 		log.Fatal(e)
@@ -102,7 +117,7 @@ func main() {
 			path = filepath.Join(cfg.ArchiveDir, "hostnames.json")
 		}
 		names, e = traffic.LoadNames(path)
-		if e != nil && (cfg.NamesFile != "" || !os.IsNotExist(e)) {
+		if e != nil && (!os.IsNotExist(e) || cfg.NamesFile != "" && cfg.NamesFile != observe.TrafficNames(cfg.Database)) {
 			log.Fatal("invalid name map")
 		}
 	}
@@ -145,6 +160,9 @@ func main() {
 	server := &http.Server{Addr: cfg.Listen, Handler: routes(db, monitor, cfg.ExternalSpeedTest), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if cfg.NamesFile != "" {
+		go monitor.WatchNames(ctx, cfg.NamesFile)
+	}
 	go monitor.Run(ctx, db, cidrs, cfg.RetentionDays)
 	go monitor.Analytics.Run(ctx)
 	go func() {
@@ -159,7 +177,6 @@ func main() {
 	}
 }
 func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.Handler {
-	names := monitor.Names
 	mux := http.NewServeMux()
 	newSpeedTests(externalSpeedTest, monitor.Config).register(mux)
 	registerPing(mux)
@@ -279,7 +296,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 			http.Error(w, "invalid range", 400)
 			return
 		}
-		data, err := traffic.ReadSamples(r.Context(), db, end-int64(minutes)*60, end, names)
+		data, err := traffic.ReadSamples(r.Context(), db, end-int64(minutes)*60, end, monitor.Names())
 		if err != nil {
 			http.Error(w, "samples unavailable", 500)
 			return
@@ -307,7 +324,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 			http.Error(w, "no validated traffic snapshot", 503)
 			return
 		}
-		v, e := traffic.ReadSnapshot(r.Context(), db, date, names)
+		v, e := traffic.ReadSnapshot(r.Context(), db, date, monitor.Names())
 		if e != nil {
 			http.Error(w, "snapshot unavailable", 500)
 			return
@@ -320,7 +337,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 			http.Error(w, "invalid date", http.StatusBadRequest)
 			return
 		}
-		v, e := traffic.ReadSnapshot(r.Context(), db, date, names)
+		v, e := traffic.ReadSnapshot(r.Context(), db, date, monitor.Names())
 		if errors.Is(e, traffic.ErrSnapshotNotFound) {
 			http.Error(w, "snapshot not found", http.StatusNotFound)
 			return
@@ -371,7 +388,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 				return
 			}
 		}
-		value, err := traffic.ReadHistory(r.Context(), db, start, end, names)
+		value, err := traffic.ReadHistory(r.Context(), db, start, end, monitor.Names())
 		if errors.Is(err, traffic.ErrRange) {
 			http.Error(w, "invalid history range", 400)
 			return

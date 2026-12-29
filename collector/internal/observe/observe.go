@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"homelab-os/collector/internal/traffic"
@@ -43,7 +44,7 @@ type State struct {
 type Monitor struct {
 	WANHistory  *WANHistory
 	Config      Config
-	Names       traffic.Names
+	names       atomic.Pointer[traffic.Names]
 	mu          sync.Mutex
 	state       State
 	previous    [4]*counters
@@ -64,7 +65,32 @@ const (
 )
 
 func NewMonitor(c Config, names traffic.Names) *Monitor {
-	return &Monitor{Config: c, Names: names, archiveWake: make(chan struct{}, 1)}
+	m := &Monitor{Config: c, archiveWake: make(chan struct{}, 1)}
+	m.names.Store(&names)
+	return m
+}
+
+func (m *Monitor) Names() traffic.Names {
+	if n := m.names.Load(); n != nil {
+		return *n
+	}
+	return traffic.Names{}
+}
+
+// Keep the last valid mapping on read errors. Never mutate a published map.
+func (m *Monitor) WatchNames(ctx context.Context, path string) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := traffic.LoadNames(path); err == nil {
+				m.names.Store(&n)
+			}
+		}
+	}
 }
 func ping(ctx context.Context, ip string) *float64 {
 	if ip == "" {
@@ -111,8 +137,9 @@ func (m *Monitor) merge() {
 		out[id] = v
 	}
 	m.state.Clients = []Client{}
+	names := m.Names()
 	for id, c := range out {
-		if label := m.Names.Label(id, c.IP); label != "" {
+		if label := names.Label(id, c.IP); label != "" {
 			c.Hostname = label
 			c.Identified = true
 		}

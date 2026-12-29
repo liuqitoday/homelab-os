@@ -1,5 +1,11 @@
 /** English UI text, keyed by the Chinese source passed to tr(). Grouped by the file that uses a text first. */
 export const EN: Record<string, string> = {
+  "自定义": "Custom",
+  "开始日期": "Start date",
+  "至": "to",
+  "请选择起止日期": "Choose a start and end date",
+  "开始日期不能晚于截止日期": "Start date must be on or before end date",
+  "最多选择 366 天": "Choose up to 366 days",
   "静态 IP": "Static IP",
   "{0} 已连接": "{0} connected",
   "全部不低于 -65 dBm": "All at or above -65 dBm",

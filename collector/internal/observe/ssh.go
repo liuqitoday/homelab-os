@@ -57,11 +57,20 @@ const (
 	clients
 	firewall
 	wireless
+	dailyExport
+	rawDatabases
+	closedMonth
 )
 
 var commands = map[probe]string{
-	archive:    "nlbw -c csv",
-	interfaces: "cat /proc/net/dev",
+	archive:     "nlbw -c csv",
+	dailyExport: dailyCommand,
+	rawDatabases: `set -e
+dbdir=$(uci -q get 'nlbwmon.@nlbwmon[0].database_directory' || echo /var/lib/nlbwmon)
+case "$dbdir" in /usr/lib/nlbwmon|/var/lib/nlbwmon) cd "$dbdir" ;; *) exit 1 ;; esac
+tar -cf - [0-9]*.db.gz`,
+	closedMonth: closedCommand,
+	interfaces:  "cat /proc/net/dev",
 	clients: `set -e
 cat /tmp/dhcp.leases 2>/dev/null || echo __LEASE_ERROR__
 echo __NEIGH__
@@ -86,11 +95,14 @@ links`,
 }
 
 var probeSlots = map[probe]string{
-	archive:    "archive",
-	interfaces: "interfaces",
-	clients:    "clients",
-	firewall:   "firewall",
-	wireless:   "wireless",
+	archive:      "archive",
+	dailyExport:  "snapshot",
+	rawDatabases: "databases",
+	closedMonth:  "closed",
+	interfaces:   "interfaces",
+	clients:      "clients",
+	firewall:     "firewall",
+	wireless:     "wireless",
 }
 
 func (t Target) Validate() error {
@@ -113,10 +125,13 @@ func (t Target) Validate() error {
 	return nil
 }
 
-type limitedBuffer struct{ buffer bytes.Buffer }
+type limitedBuffer struct {
+	buffer bytes.Buffer
+	limit  int
+}
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.buffer.Len()+len(p) > 5<<20 {
+	if b.buffer.Len()+len(p) > b.limit {
 		return 0, errors.New("probe output too large")
 	}
 	return b.buffer.Write(p)
@@ -150,7 +165,10 @@ func (t Target) read(ctx context.Context, p probe) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
 	defer cancel()
-	var output limitedBuffer
+	output := limitedBuffer{limit: 5 << 20}
+	if p == rawDatabases {
+		output.limit = 16 << 20
+	}
 	child := exec.CommandContext(ctx, "ssh", args...)
 	child.Stdout = &output
 	child.WaitDelay = time.Second

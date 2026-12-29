@@ -143,6 +143,9 @@
   align-items: end;
   border-bottom: 1px solid var(--u5-hairline);
 }
+.hc-bars:has(:nth-child(46)) {
+  gap: 0;
+}
 .hc-sample {
   flex: 1;
   min-width: 0;
@@ -310,6 +313,49 @@
 }
 .hc-window {
   margin: 0;
+}
+.hc-dates {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  font-size: 12px;
+}
+.hc-dates .u5-input {
+  width: 148px;
+}
+.hc-dates .u5-btn {
+  flex: none;
+}
+@media (max-width: 767px) {
+  .hc-range {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .hc-range .u5-input {
+    width: 100%;
+    padding-inline: 4px;
+  }
+  .hc-range .u5-btn {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 389px) {
+  .hc-range {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .hc-range span {
+    display: none;
+  }
+  .hc-range input {
+    grid-column: 1;
+  }
+  .hc-range .u5-btn {
+    grid-column: 2;
+    grid-row: 1 / 3;
+  }
 }
 .hc .hc-speed-tabs {
   justify-content: flex-start;

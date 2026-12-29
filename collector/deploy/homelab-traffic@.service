@@ -1,0 +1,31 @@
+[Unit]
+Description=HomeLab traffic %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+User=homelab
+Group=homelab
+ExecStart=/usr/local/bin/homelab-collector -config /etc/homelab/site.json -traffic-job %i
+TimeoutStartSec=100
+Restart=on-failure
+RestartSec=60s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=homelab
+StateDirectoryMode=0700
+RuntimeDirectory=homelab
+RuntimeDirectoryMode=0700
+ReadWritePaths=/var/lib/homelab /run/homelab
+Environment=GOMEMLIMIT=64MiB
+Environment=GOMAXPROCS=2
+MemoryMax=112M
+CPUQuota=30%
+TasksMax=24
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

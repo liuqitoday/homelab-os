@@ -3,6 +3,7 @@ package traffic
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
@@ -165,7 +166,7 @@ func Open(path string) (*sql.DB, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(1)
-	_, e = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS snapshots(date TEXT PRIMARY KEY, imported_at TEXT NOT NULL, status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS counters(date TEXT NOT NULL, row_key TEXT NOT NULL, family TEXT NOT NULL, proto TEXT NOT NULL, port TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL, tx INTEGER NOT NULL, rx INTEGER NOT NULL, conns INTEGER NOT NULL, PRIMARY KEY(date,row_key)); CREATE INDEX IF NOT EXISTS counters_mac_date ON counters(mac,date); CREATE TABLE IF NOT EXISTS wan_status(date TEXT PRIMARY KEY, stamp INTEGER, uptime INTEGER, tx INTEGER, rx INTEGER);" + sampleSchema)
+	_, e = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS snapshots(date TEXT PRIMARY KEY, imported_at TEXT NOT NULL, status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS counters(date TEXT NOT NULL, row_key TEXT NOT NULL, family TEXT NOT NULL, proto TEXT NOT NULL, port TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL, tx INTEGER NOT NULL, rx INTEGER NOT NULL, conns INTEGER NOT NULL, PRIMARY KEY(date,row_key)); CREATE INDEX IF NOT EXISTS counters_mac_date ON counters(mac,date); CREATE TABLE IF NOT EXISTS finalized_months(date TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS wan_status(date TEXT PRIMARY KEY, stamp INTEGER, uptime INTEGER, tx INTEGER, rx INTEGER);" + sampleSchema)
 	if e != nil {
 		db.Close()
 		return nil, e
@@ -174,9 +175,9 @@ func Open(path string) (*sql.DB, error) {
 }
 
 func ImportArchive(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet) error {
-	return importFile(db, date, path, expected, cidrs, nil)
+	return importFile(db, date, path, expected, cidrs, nil, false)
 }
-func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet, wan *wanStatus) error {
+func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet, wan *wanStatus, final bool) error {
 	if !validDate(date) || expected <= 0 {
 		return errors.New("invalid date or row count")
 	}
@@ -197,11 +198,35 @@ func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet,
 		return e
 	}
 	defer tx.Rollback()
+	if final {
+		var last sql.NullString
+		if e = tx.QueryRow(`SELECT max(date) FROM snapshots WHERE date BETWEEN ? AND ? AND status='ok'`, date[:7]+"-01", date).Scan(&last); e != nil {
+			return e
+		}
+		if last.Valid {
+			prior, err := readRows(context.Background(), tx, last.String)
+			if err != nil {
+				return err
+			}
+			if _, kind := difference(prior, rows); kind == "reset" {
+				return errors.New("closed counters regressed")
+			}
+		}
+	}
 	if _, e = tx.Exec("DELETE FROM counters WHERE date=?", date); e != nil {
 		return e
 	}
-	if _, e = tx.Exec("DELETE FROM wan_status WHERE date=?", date); e != nil {
-		return e
+	if final {
+		if _, e = tx.Exec("INSERT OR IGNORE INTO finalized_months(date) VALUES(?)", date); e != nil {
+			return e
+		}
+	} else {
+		if _, e = tx.Exec("DELETE FROM finalized_months WHERE date=?", date); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM wan_status WHERE date=?", date); e != nil {
+			return e
+		}
 	}
 	if wan != nil {
 		if _, e = tx.Exec("INSERT INTO wan_status VALUES(?,?,?,?,?)", date, wan.stamp, wan.uptime, wan.tx, wan.rx); e != nil {
@@ -226,6 +251,15 @@ func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet,
 }
 
 func ImportDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string) error {
+	return importDir(db, dir, cidrs, wanInterface, false)
+}
+
+// ImportFinal only accepts a single month-end snapshot with nondecreasing counters.
+func ImportFinal(db *sql.DB, dir string, cidrs []*net.IPNet) error {
+	return importDir(db, dir, cidrs, "", true)
+}
+
+func importDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string, final bool) error {
 	data, e := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if e != nil {
 		return e
@@ -237,6 +271,12 @@ func ImportDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string) 
 	sort.Slice(m.Files, func(i, j int) bool { return m.Files[i].Date < m.Files[j].Date })
 	if len(m.Files) == 0 {
 		return errors.New("empty manifest")
+	}
+	if final {
+		day, err := time.Parse(time.DateOnly, m.Files[0].Date)
+		if err != nil || len(m.Files) != 1 || day.AddDate(0, 0, 1).Day() != 1 {
+			return errors.New("expected one month-end snapshot")
+		}
 	}
 	for i, a := range m.Files {
 		if !validDate(a.Date) || a.Rows <= 0 || filepath.Base(a.CSV) != a.CSV || !strings.HasSuffix(a.CSV, strings.ReplaceAll(a.Date, "-", "")+".csv") || (i > 0 && a.Date == m.Files[i-1].Date) || (a.Status != "" && filepath.Base(a.Status) != a.Status) {
@@ -250,7 +290,7 @@ func ImportDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string) 
 				wan = parseWAN(string(data), a.Date, wanInterface)
 			}
 		}
-		if e = importFile(db, a.Date, filepath.Join(dir, a.CSV), a.Rows, cidrs, wan); e != nil {
+		if e = importFile(db, a.Date, filepath.Join(dir, a.CSV), a.Rows, cidrs, wan, final); e != nil {
 			return fmt.Errorf("%s: %w", a.Date, e)
 		}
 	}

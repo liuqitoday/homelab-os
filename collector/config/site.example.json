@@ -2,7 +2,7 @@
   "listen": "127.0.0.1:4181",
   "database": "/var/lib/homelab/traffic.sqlite",
   "archiveDir": "",
-  "namesFile": "/etc/homelab/names.json",
+  "namesFile": "/var/lib/homelab/traffic-archive/hostnames.json",
   "localCIDRs": ["<LAN_CIDR>"],
   "retentionDays": 90,
   "externalSpeedTest": false,

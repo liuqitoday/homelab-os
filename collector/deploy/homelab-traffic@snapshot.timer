@@ -1,0 +1,10 @@
+[Unit]
+Description=HomeLab daily traffic snapshot
+
+[Timer]
+OnCalendar=*-*-* 23:55:05 Asia/Shanghai
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
