@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"homelab-os/collector/internal/storage"
 	"homelab-os/collector/internal/traffic"
 )
 
@@ -52,9 +54,36 @@ func TrafficNames(database string) string {
 	return filepath.Join(filepath.Dir(database), "traffic-archive", "hostnames.json")
 }
 
-func (c Config) RunTrafficJob(ctx context.Context, job, database string, cidrs []*net.IPNet) error {
+// Open only after publishing local bundles. A failed remote connection must not
+// prevent the snapshot or cause a new connection attempt per retained day.
+type archiveDB struct {
+	ctx    context.Context
+	store  storage.Store
+	db     *sql.DB
+	err    error
+	status map[string]bool // imported date -> finalized
+}
+
+func (a *archiveDB) open() (*sql.DB, error) {
+	if a.ctx.Err() != nil {
+		return nil, a.ctx.Err()
+	}
+	if a.err == nil && a.db == nil {
+		a.db, a.err = a.store.Open(a.ctx)
+	}
+	return a.db, a.err
+}
+func (a *archiveDB) close() {
+	if a.db != nil {
+		a.db.Close()
+	}
+}
+
+func (c Config) RunTrafficJob(ctx context.Context, job string, store storage.Store, cidrs []*net.IPNet) error {
 	now := time.Now().In(traffic.Beijing)
-	root := filepath.Join(filepath.Dir(database), "traffic-archive")
+	database := &archiveDB{store: store, ctx: ctx}
+	defer database.close()
+	root := filepath.Join(filepath.Dir(store.Path), "traffic-archive")
 	day := now.Format(time.DateOnly)
 	switch job {
 	case "snapshot":
@@ -82,11 +111,11 @@ func (c Config) RunTrafficJob(ctx context.Context, job, database string, cidrs [
 		}
 		return importBundle(database, dir, root, cidrs, c.Interfaces.WAN, true)
 	case "backup":
-		// Repair interrupted imports independently of new exports.
+		// Preserve both local exports even if the subsequent remote replay stalls.
+		rawErr := c.backupRaw(ctx, root, now)
+		closeErr := c.closeMonth(ctx, root, now, cidrs)
 		replayErr := replayDaily(root, database, cidrs, c.Interfaces.WAN)
 		replayErr = errors.Join(replayErr, replayClosed(root, database, cidrs))
-		closeErr := c.closeMonth(ctx, root, database, now, cidrs)
-		rawErr := c.backupRaw(ctx, root, now)
 		if err := errors.Join(replayErr, closeErr, rawErr); err != nil {
 			return err
 		}
@@ -114,7 +143,7 @@ func (c Config) backupRaw(ctx context.Context, root string, now time.Time) error
 	return publish(dir, files, nil, "")
 }
 
-func (c Config) closeMonth(ctx context.Context, root, database string, now time.Time, cidrs []*net.IPNet) error {
+func (c Config) closeMonth(ctx context.Context, root string, now time.Time, cidrs []*net.IPNet) error {
 	last := now.AddDate(0, 0, -now.Day())
 	month := last.Format("2006-01")
 	dir := filepath.Join(root, "closed", month)
@@ -151,11 +180,11 @@ func (c Config) closeMonth(ctx context.Context, root, database string, now time.
 	} else if err != nil {
 		return err
 	}
-	// Replace the month-end 23:55 snapshot once with finalized counters.
-	return importBundle(database, dir, root, cidrs, "", false)
+	// Replay daily first, then replace the preliminary month-end counters.
+	return nil
 }
 
-func replayDaily(root, database string, cidrs []*net.IPNet, wan string) error {
+func replayDaily(root string, database *archiveDB, cidrs []*net.IPNet, wan string) error {
 	parent := filepath.Join(root, "daily")
 	days, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
@@ -167,6 +196,9 @@ func replayDaily(root, database string, cidrs []*net.IPNet, wan string) error {
 	var result error
 	var latest string
 	for _, d := range days {
+		if database.err != nil || database.ctx.Err() != nil {
+			return errors.Join(result, database.err, database.ctx.Err())
+		}
 		if _, err := time.Parse(time.DateOnly, d.Name()); err != nil || !d.IsDir() {
 			continue
 		}
@@ -188,7 +220,7 @@ func replayDaily(root, database string, cidrs []*net.IPNet, wan string) error {
 	return result
 }
 
-func replayClosed(root, database string, cidrs []*net.IPNet) error {
+func replayClosed(root string, database *archiveDB, cidrs []*net.IPNet) error {
 	parent := filepath.Join(root, "closed")
 	months, err := os.ReadDir(parent)
 	if os.IsNotExist(err) {
@@ -199,6 +231,9 @@ func replayClosed(root, database string, cidrs []*net.IPNet) error {
 	}
 	var result error
 	for _, m := range months {
+		if database.err != nil || database.ctx.Err() != nil {
+			return errors.Join(result, database.err, database.ctx.Err())
+		}
 		if _, err := time.Parse("2006-01", m.Name()); err != nil || !m.IsDir() {
 			continue
 		}
@@ -208,7 +243,7 @@ func replayClosed(root, database string, cidrs []*net.IPNet) error {
 }
 
 // A marker alone cannot prove the rows are present after a database restore.
-func imported(database, dir string) (bool, error) {
+func imported(database *archiveDB, dir string) (bool, error) {
 	date := filepath.Base(dir)
 	final := filepath.Base(filepath.Dir(dir)) == "closed"
 	if final {
@@ -221,16 +256,36 @@ func imported(database, dir string) (bool, error) {
 	if _, err := time.Parse(time.DateOnly, date); err != nil {
 		return false, err
 	}
-	db, err := traffic.Open(database)
+	db, err := database.open()
 	if err != nil {
 		return false, err
 	}
-	defer db.Close()
-	var present, closed bool
-	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM snapshots WHERE date=? AND status='ok') AND EXISTS(SELECT 1 FROM counters WHERE date=?), EXISTS(SELECT 1 FROM finalized_months WHERE date=?)", date, date, date).Scan(&present, &closed)
-	if err != nil {
-		return false, err
+	if database.status == nil {
+		// A single indexed lookup per job instead of one cloud round trip per day.
+		rows, e := db.QueryContext(database.ctx, `SELECT s.date, EXISTS(SELECT 1 FROM finalized_months f WHERE f.date=s.date)
+    FROM snapshots s WHERE s.status='ok' AND EXISTS(SELECT 1 FROM counters c WHERE c.date=s.date)`)
+		if e != nil {
+			database.err = e
+			return false, e
+		}
+		defer rows.Close()
+		index := make(map[string]bool)
+		for rows.Next() {
+			var d string
+			var finalized bool
+			if e = rows.Scan(&d, &finalized); e != nil {
+				database.err = e
+				return false, e
+			}
+			index[d] = finalized
+		}
+		if e = rows.Err(); e != nil {
+			database.err = e
+			return false, e
+		}
+		database.status = index
 	}
+	closed, present := database.status[date]
 	if present && closed {
 		return true, nil
 	}
@@ -240,7 +295,7 @@ func imported(database, dir string) (bool, error) {
 	return present && !final && err == nil, nil
 }
 
-func importBundle(database, dir, root string, cidrs []*net.IPNet, wan string, names bool) error {
+func importBundle(database *archiveDB, dir, root string, cidrs []*net.IPNet, wan string, names bool) error {
 	marker := filepath.Join(dir, ".imported")
 	if err := verifyBundle(dir); err != nil {
 		return err
@@ -251,8 +306,12 @@ func importBundle(database, dir, root string, cidrs []*net.IPNet, wan string, na
 	}
 	if !done {
 		if err := restoreDay(database, dir, cidrs, wan); err != nil {
+			if database.db != nil && storage.Remote(database.db) {
+				database.err = err
+			}
 			return err
 		}
+		database.status = nil
 	}
 	if _, err := os.Stat(filepath.Join(dir, "names-unavailable")); names && !done && os.IsNotExist(err) {
 		if err := installNames(root, dir); err != nil {
@@ -297,19 +356,15 @@ func expire(root string, now time.Time) error {
 	return nil
 }
 
-func restoreDay(database, dir string, cidrs []*net.IPNet, wan string) error {
+func restoreDay(database *archiveDB, dir string, cidrs []*net.IPNet, wan string) error {
 	if err := verifyBundle(dir); err != nil {
 		return err
 	}
-	db, err := traffic.Open(database)
+	db, err := database.open()
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	if filepath.Base(filepath.Dir(dir)) == "closed" {
-		return traffic.ImportFinal(db, dir, cidrs)
-	}
-	return traffic.ImportDir(db, dir, cidrs, wan)
+	return traffic.ImportBundle(database.ctx, db, dir, cidrs, wan, filepath.Base(filepath.Dir(dir)) == "closed")
 }
 
 func csvFiles(day string, csv, status []byte) map[string][]byte {
@@ -449,7 +504,9 @@ func publish(dir string, files map[string][]byte, cidrs []*net.IPNet, wan string
 		return err
 	}
 	if cidrs != nil {
-		if err := restoreDay(":memory:", stage, cidrs, wan); err != nil {
+		scratch := &archiveDB{store: storage.Store{Path: ":memory:"}, ctx: context.Background()}
+		defer scratch.close()
+		if err := restoreDay(scratch, stage, cidrs, wan); err != nil {
 			return err
 		}
 	}

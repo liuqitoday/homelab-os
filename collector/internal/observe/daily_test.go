@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"homelab-os/collector/internal/storage"
 	"homelab-os/collector/internal/traffic"
 )
 
 func TestDailyArchiveReplayAndYearBoundary(t *testing.T) {
 	root := t.TempDir()
-	database := filepath.Join(root, "traffic.sqlite")
+	database := &archiveDB{ctx: t.Context(), store: storage.Store{Path: filepath.Join(root, "traffic.sqlite")}}
+	defer database.close()
 	if err := os.WriteFile(filepath.Join(root, "hostnames.json"), []byte(`{"by_mac":{"02:00:00:00:00:01":"custom"},"by_ip":{"192.0.2.9":"old"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +50,7 @@ func TestDailyArchiveReplayAndYearBoundary(t *testing.T) {
 	if err != nil || n.MAC["02:00:00:00:00:01"] != "custom" || n.MAC["02:00:00:00:00:02"] != "added" || n.IP["192.0.2.9"] != "" {
 		t.Fatal("incorrect name merge")
 	}
-	db, err := traffic.Open(database)
+	db, err := traffic.Open(database.store.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +121,8 @@ func TestRawBackupValidatesEveryMonth(t *testing.T) {
 
 func TestColdStartReplayAndFinalMonth(t *testing.T) {
 	root := t.TempDir()
-	db := filepath.Join(root, "test.sqlite")
+	db := &archiveDB{ctx: t.Context(), store: storage.Store{Path: filepath.Join(root, "test.sqlite")}}
+	defer db.close()
 	_, netblock, _ := net.ParseCIDR("192.0.2.0/24")
 	cidrs := []*net.IPNet{netblock}
 	const day = "2026-12-31"
@@ -178,7 +181,8 @@ func TestColdStartReplayAndFinalMonth(t *testing.T) {
 	if err = os.Remove(filepath.Join(root, "hostnames.json")); err != nil {
 		t.Fatal(err)
 	}
-	empty := filepath.Join(root, "new.sqlite")
+	empty := &archiveDB{ctx: t.Context(), store: storage.Store{Path: filepath.Join(root, "new.sqlite")}}
+	defer empty.close()
 	if err = replayDaily(root, empty, cidrs, "wan"); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +193,7 @@ func TestColdStartReplayAndFinalMonth(t *testing.T) {
 	if err != nil || n.MAC["02:00:00:00:00:01"] != "client" {
 		t.Fatal("lost names")
 	}
-	recovered, err := traffic.Open(empty)
+	recovered, err := traffic.Open(empty.store.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +208,7 @@ func TestColdStartReplayAndFinalMonth(t *testing.T) {
 	if err = replayDaily(root, db, cidrs, "wan"); err != nil {
 		t.Fatal(err)
 	}
-	d, err := traffic.Open(db)
+	d, err := traffic.Open(db.store.Path)
 	if err != nil {
 		t.Fatal(err)
 	}

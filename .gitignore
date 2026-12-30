@@ -35,6 +35,10 @@ floorplan-layout.json
 /marketing/
 /preview-data.json
 /collector/**/site.json*
+/collector/**/site.*.json
+!/collector/config/site.example.json
+**/turso.token*
+**/turso-token*
 /collector/**/names.json*
 /collector/**/archive/
 /collector/**/*.sqlite*

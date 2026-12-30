@@ -116,6 +116,10 @@ func (m *Monitor) recordAnalytics(ctx context.Context, cur *proxyTrafficSnapshot
 			clients = append(clients, c)
 		}
 	}
+	if m.Analytics.remoteQueue != nil {
+		m.Analytics.enqueue(cur, clients)
+		return
+	}
 	m.Analytics.record(ctx, m.analyticsPrevious, cur, clients)
 	m.analyticsPrevious = cur
 }

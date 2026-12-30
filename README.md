@@ -4,6 +4,8 @@
 
 生产网页输出到 **dist-console/**，以 **/console/** 为入口。collector 默认只监听 **127.0.0.1:4181**。部署前需核对目标主机上 nginx 或反向代理的网络与访问规则，因此这里不包含可直接套用的代理配置。见 [collector 说明](collector/README.md) 和 [部署准备](docs/CONSOLE_DEPLOYMENT.md)。
 
+采集器默认使用本地 SQLite，也可以直接读写 Turso Cloud 的 libSQL 数据库。已有站点可分批迁移、逐行核验，并反向恢复到新 SQLite 文件。配置和数据范围见 [存储与迁移](docs/COLLECTOR_STORAGE.md)。
+
 ## 页面
 
 - 概览：WAN 五秒采样速率、延迟、七日流量、上传设备排行和网关/AP/服务器状态。

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net"
 	"time"
+
+	"homelab-os/collector/internal/storage"
 )
 
 var Beijing = time.FixedZone("CST", 8*3600)
@@ -25,15 +27,6 @@ func LastSample(ctx context.Context, db *sql.DB) (time.Time, error) {
 	}
 	return time.Unix(stamp.Int64, 0), nil
 }
-
-const sampleSchema = `
-CREATE TABLE IF NOT EXISTS baseline(id INTEGER PRIMARY KEY CHECK (id=1), stamp INTEGER NOT NULL, body BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS missing_counters(row_key TEXT PRIMARY KEY) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS samples(stamp INTEGER PRIMARY KEY, start INTEGER NOT NULL, kind TEXT NOT NULL, tx INTEGER, rx INTEGER);
-CREATE TABLE IF NOT EXISTS usage(stamp INTEGER NOT NULL,id TEXT NOT NULL,mac TEXT NOT NULL,ips TEXT NOT NULL,tx INTEGER NOT NULL,rx INTEGER NOT NULL,conns INTEGER NOT NULL,PRIMARY KEY(stamp,id));
-CREATE TABLE IF NOT EXISTS daily(day TEXT NOT NULL,id TEXT NOT NULL,mac TEXT NOT NULL,ips TEXT NOT NULL,tx INTEGER NOT NULL,rx INTEGER NOT NULL,conns INTEGER NOT NULL,PRIMARY KEY(day,id));
-CREATE TABLE IF NOT EXISTS coverage(day TEXT PRIMARY KEY, measured INTEGER NOT NULL, missed INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS coverage_seconds(day TEXT PRIMARY KEY, seconds INTEGER NOT NULL);`
 
 // Keep one raw baseline. No sample or roll-up can survive without the matching
 // baseline commit. Never divide a long observation into synthetic readings.
@@ -68,7 +61,11 @@ func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 	defer tx.Rollback()
 	var prev []byte
 	var start int64
-	err = tx.QueryRowContext(ctx, "SELECT stamp,body FROM baseline WHERE id=1").Scan(&start, &prev)
+	if storage.Remote(db) {
+		start, prev, err = storage.ReadBaseline(ctx, tx)
+	} else {
+		err = tx.QueryRowContext(ctx, "SELECT stamp,body FROM baseline WHERE id=1").Scan(&start, &prev)
+	}
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
@@ -124,7 +121,7 @@ func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 		}
 	}
 	if kind != "stale" {
-		if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO baseline VALUES(1,?,?)", now.Unix(), body); err != nil {
+		if err = storage.WriteBaseline(ctx, tx, storage.Remote(db), now.Unix(), body); err != nil {
 			return err
 		}
 	}
@@ -258,7 +255,7 @@ func ReadSamples(ctx context.Context, db *sql.DB, from, to int64, n Names) (Samp
 	if err = rows.Err(); err != nil {
 		return out, err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT mac,ips,usage.tx,usage.rx,conns FROM usage JOIN samples USING(stamp) WHERE stamp>? AND stamp<=? AND start>=?`, from, to, from)
+	rows, err = tx.QueryContext(ctx, `SELECT mac,ips,sum(usage.tx),sum(usage.rx),sum(conns) FROM usage JOIN samples USING(stamp) WHERE stamp>? AND stamp<=? AND start>=? GROUP BY mac,ips`, from, to, from)
 	if err != nil {
 		return out, err
 	}
@@ -295,32 +292,8 @@ func readUsage(rows *sql.Rows, g groups) error {
 	return rows.Err()
 }
 
-func readDay(ctx context.Context, tx *sql.Tx, day string, g groups) (HistoryPoint, error) {
-	p := HistoryPoint{Start: day, Date: day, Kind: "missing"}
-	var seconds int
-	err := tx.QueryRowContext(ctx, "SELECT measured,coalesce(seconds,0) FROM coverage LEFT JOIN coverage_seconds USING(day) WHERE day=?", day).Scan(&p.Measured, &seconds)
-	if err == sql.ErrNoRows {
-		return p, nil
-	}
-	if err != nil || p.Measured == 0 {
-		return p, err
-	}
-	p.Kind = "measured"
-	if seconds < int((24 * time.Hour).Seconds()) {
-		p.Kind = "incomplete"
-	}
-	if err = tx.QueryRowContext(ctx, "SELECT sum(tx),sum(rx) FROM daily WHERE day=?", day).Scan(&p.TX, &p.RX); err != nil {
-		return p, err
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT mac,ips,tx,rx,conns FROM daily WHERE day=?", day)
-	if err != nil {
-		return p, err
-	}
-	return p, readUsage(rows, g)
-}
-
-func LatestHistoryDate(db *sql.DB) (string, error) {
+func LatestHistoryDate(ctx context.Context, db *sql.DB) (string, error) {
 	var date sql.NullString
-	err := db.QueryRow("SELECT max(d) FROM (SELECT max(date) AS d FROM snapshots WHERE status='ok' UNION ALL SELECT max(day) FROM coverage)").Scan(&date)
+	err := db.QueryRowContext(ctx, "SELECT max(d) FROM (SELECT max(date) AS d FROM snapshots WHERE status='ok' UNION ALL SELECT max(day) FROM coverage)").Scan(&date)
 	return date.String, err
 }

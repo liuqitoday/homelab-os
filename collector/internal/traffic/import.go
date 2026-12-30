@@ -12,7 +12,7 @@ import (
 	"io"
 	"math"
 	"net"
-	"net/url"
+
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"homelab-os/collector/internal/storage"
 )
 
 type Archive struct {
@@ -159,26 +159,13 @@ func validMAC(s string) bool {
 	return e == nil && len(m) == 6 && !bytes.Equal(m, []byte{0, 0, 0, 0, 0, 0}) && m[0]&1 == 0
 }
 func Open(path string) (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	db, e := sql.Open("sqlite", path)
-	if e != nil {
-		return nil, e
-	}
-	db.SetMaxOpenConns(1)
-	_, e = db.Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS snapshots(date TEXT PRIMARY KEY, imported_at TEXT NOT NULL, status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS counters(date TEXT NOT NULL, row_key TEXT NOT NULL, family TEXT NOT NULL, proto TEXT NOT NULL, port TEXT NOT NULL, mac TEXT NOT NULL, ip TEXT NOT NULL, tx INTEGER NOT NULL, rx INTEGER NOT NULL, conns INTEGER NOT NULL, PRIMARY KEY(date,row_key)); CREATE INDEX IF NOT EXISTS counters_mac_date ON counters(mac,date); CREATE TABLE IF NOT EXISTS finalized_months(date TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS wan_status(date TEXT PRIMARY KEY, stamp INTEGER, uptime INTEGER, tx INTEGER, rx INTEGER);" + sampleSchema)
-	if e != nil {
-		db.Close()
-		return nil, e
-	}
-	return db, nil
+	return (storage.Store{Path: path}).Open(context.Background())
 }
 
 func ImportArchive(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet) error {
-	return importFile(db, date, path, expected, cidrs, nil, false)
+	return importFile(context.Background(), db, date, path, expected, cidrs, nil, false)
 }
-func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet, wan *wanStatus, final bool) error {
+func importFile(ctx context.Context, db *sql.DB, date, path string, expected int, cidrs []*net.IPNet, wan *wanStatus, final bool) error {
 	if !validDate(date) || expected <= 0 {
 		return errors.New("invalid date or row count")
 	}
@@ -194,18 +181,18 @@ func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet,
 	if closeErr != nil {
 		return closeErr
 	}
-	tx, e := db.Begin()
+	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
 	if final {
 		var last sql.NullString
-		if e = tx.QueryRow(`SELECT max(date) FROM snapshots WHERE date BETWEEN ? AND ? AND status='ok'`, date[:7]+"-01", date).Scan(&last); e != nil {
+		if e = tx.QueryRowContext(ctx, `SELECT max(date) FROM snapshots WHERE date BETWEEN ? AND ? AND status='ok'`, date[:7]+"-01", date).Scan(&last); e != nil {
 			return e
 		}
 		if last.Valid {
-			prior, err := readRows(context.Background(), tx, last.String)
+			prior, err := readRows(ctx, tx, last.String)
 			if err != nil {
 				return err
 			}
@@ -214,37 +201,37 @@ func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet,
 			}
 		}
 	}
-	if _, e = tx.Exec("DELETE FROM counters WHERE date=?", date); e != nil {
+	if _, e = tx.ExecContext(ctx, "DELETE FROM counters WHERE date=?", date); e != nil {
 		return e
 	}
 	if final {
-		if _, e = tx.Exec("INSERT OR IGNORE INTO finalized_months(date) VALUES(?)", date); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT OR IGNORE INTO finalized_months(date) VALUES(?)", date); e != nil {
 			return e
 		}
 	} else {
-		if _, e = tx.Exec("DELETE FROM finalized_months WHERE date=?", date); e != nil {
+		if _, e = tx.ExecContext(ctx, "DELETE FROM finalized_months WHERE date=?", date); e != nil {
 			return e
 		}
-		if _, e = tx.Exec("DELETE FROM wan_status WHERE date=?", date); e != nil {
+		if _, e = tx.ExecContext(ctx, "DELETE FROM wan_status WHERE date=?", date); e != nil {
 			return e
 		}
 	}
 	if wan != nil {
-		if _, e = tx.Exec("INSERT INTO wan_status VALUES(?,?,?,?,?)", date, wan.stamp, wan.uptime, wan.tx, wan.rx); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO wan_status VALUES(?,?,?,?,?)", date, wan.stamp, wan.uptime, wan.tx, wan.rx); e != nil {
 			return e
 		}
 	}
-	stmt, e := tx.Prepare("INSERT INTO counters VALUES(?,?,?,?,?,?,?,?,?,?)")
+	stmt, e := tx.PrepareContext(ctx, "INSERT INTO counters VALUES(?,?,?,?,?,?,?,?,?,?)")
 	if e != nil {
 		return e
 	}
 	defer stmt.Close()
 	for key, r := range rows {
-		if _, e = stmt.Exec(date, key, r.family, r.proto, r.port, r.mac, r.ip, r.tx, r.rx, r.conns); e != nil {
+		if _, e = stmt.ExecContext(ctx, date, key, r.family, r.proto, r.port, r.mac, r.ip, r.tx, r.rx, r.conns); e != nil {
 			return e
 		}
 	}
-	_, e = tx.Exec("INSERT INTO snapshots(date,imported_at,status) VALUES(?,?, 'ok') ON CONFLICT(date) DO UPDATE SET imported_at=excluded.imported_at,status='ok'", date, time.Now().UTC().Format(time.RFC3339))
+	_, e = tx.ExecContext(ctx, "INSERT INTO snapshots(date,imported_at,status) VALUES(?,?, 'ok') ON CONFLICT(date) DO UPDATE SET imported_at=excluded.imported_at,status='ok'", date, time.Now().UTC().Format(time.RFC3339Nano))
 	if e != nil {
 		return e
 	}
@@ -252,15 +239,15 @@ func importFile(db *sql.DB, date, path string, expected int, cidrs []*net.IPNet,
 }
 
 func ImportDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string) error {
-	return importDir(db, dir, cidrs, wanInterface, false)
+	return ImportBundle(context.Background(), db, dir, cidrs, wanInterface, false)
 }
 
 // ImportFinal only accepts a single month-end snapshot with nondecreasing counters.
 func ImportFinal(db *sql.DB, dir string, cidrs []*net.IPNet) error {
-	return importDir(db, dir, cidrs, "", true)
+	return ImportBundle(context.Background(), db, dir, cidrs, "", true)
 }
 
-func importDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string, final bool) error {
+func ImportBundle(ctx context.Context, db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string, final bool) error {
 	data, e := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if e != nil {
 		return e
@@ -291,16 +278,16 @@ func importDir(db *sql.DB, dir string, cidrs []*net.IPNet, wanInterface string, 
 				wan = parseWAN(string(data), a.Date, wanInterface)
 			}
 		}
-		if e = importFile(db, a.Date, filepath.Join(dir, a.CSV), a.Rows, cidrs, wan, final); e != nil {
+		if e = importFile(ctx, db, a.Date, filepath.Join(dir, a.CSV), a.Rows, cidrs, wan, final); e != nil {
 			return fmt.Errorf("%s: %w", a.Date, e)
 		}
 	}
 	return nil
 }
 
-func LatestDate(db *sql.DB) (string, error) {
+func LatestDate(ctx context.Context, db *sql.DB) (string, error) {
 	var d sql.NullString
-	e := db.QueryRow("SELECT max(date) FROM snapshots WHERE status='ok'").Scan(&d)
+	e := db.QueryRowContext(ctx, "SELECT max(date) FROM snapshots WHERE status='ok'").Scan(&d)
 	if e != nil {
 		return "", e
 	}
@@ -309,8 +296,8 @@ func LatestDate(db *sql.DB) (string, error) {
 	}
 	return d.String, nil
 }
-func ListDates(db *sql.DB) ([]string, error) {
-	rows, e := db.Query("SELECT date FROM snapshots WHERE status='ok' ORDER BY date DESC")
+func ListDates(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, e := db.QueryContext(ctx, "SELECT date FROM snapshots WHERE status='ok' ORDER BY date DESC")
 	if e != nil {
 		return nil, e
 	}
@@ -326,16 +313,4 @@ func ListDates(db *sql.DB) ([]string, error) {
 	return out, rows.Err()
 }
 
-// Read reports through the WAL, independently of the sole writer.
-func OpenReader(path string) (*sql.DB, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	uri := (&url.URL{Scheme: "file", Path: abs, RawQuery: "mode=ro&_pragma=busy_timeout(1000)"}).String()
-	db, err := sql.Open("sqlite", uri)
-	if err == nil {
-		db.SetMaxOpenConns(2)
-	}
-	return db, err
-}
+func OpenReader(path string) (*sql.DB, error) { return (storage.Store{Path: path}).Reader() }

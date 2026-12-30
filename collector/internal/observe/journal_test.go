@@ -2,11 +2,13 @@ package observe
 
 import (
 	"encoding/json"
-	"homelab-os/collector/internal/traffic"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"homelab-os/collector/internal/storage"
+	"homelab-os/collector/internal/traffic"
 )
 
 func TestJobIsolationAndReadOnlyHealth(t *testing.T) {
@@ -51,10 +53,7 @@ func TestObservedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	j, err := NewJournal(db, reader, 90)
-	if err != nil {
-		t.Fatal(err)
-	}
+	j := NewJournal(db, reader, 90)
 	ctx := t.Context()
 	now := time.Unix(1700000000, 0)
 	mac := "02:00:00:00:00:01"
@@ -90,7 +89,7 @@ func TestObservedHistory(t *testing.T) {
 	}
 	m := NewMonitor(Config{}, traffic.Names{})
 	m.Journal = j
-	m.Analytics, err = NewAnalytics(db, path, "", 90)
+	m.Analytics, err = NewAnalytics(db, storage.Store{Path: path}, "", 90)
 	if err != nil {
 		t.Fatal(err)
 	}

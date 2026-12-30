@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"homelab-os/collector/internal/storage"
 	"homelab-os/collector/internal/traffic"
 )
 
@@ -41,7 +42,7 @@ func TestAnalyticsWindowsAndFailedCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	a, err := NewAnalytics(db, path, "", 90)
+	a, err := NewAnalytics(db, storage.Store{Path: path}, "", 90)
 	if err != nil {
 		t.Fatal(err)
 	}

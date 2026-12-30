@@ -46,10 +46,7 @@ func TestWANHistoryRestartRetentionAndDamage(t *testing.T) {
 	defer db.Close()
 	at := time.Date(2026, 12, 31, 15, 59, 0, 0, time.UTC)
 	read := func(raw string, now time.Time) int {
-		h, err := NewWANHistory(db)
-		if err != nil {
-			t.Fatal(err)
-		}
+		h := NewWANHistory(db)
 		w := parseWAN(raw)
 		h.observe(context.Background(), now, w)
 		if w.Redials == nil {

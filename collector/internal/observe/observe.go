@@ -385,7 +385,7 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 			s.WAN, s.Physical = nil, nil
 		}
 		if m.WANHistory != nil && s.WANStatus != nil {
-			m.WANHistory.observe(ctx, now, s.WANStatus)
+			m.WANHistory.record(ctx, now, s.WANStatus)
 		}
 	}
 	if countersRead {

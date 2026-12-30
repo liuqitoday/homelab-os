@@ -19,10 +19,12 @@ import (
 
 	"homelab-os/collector/internal/compat"
 	"homelab-os/collector/internal/observe"
+	"homelab-os/collector/internal/storage"
 	"homelab-os/collector/internal/traffic"
 )
 
 type config struct {
+	Storage           storage.Config `json:"storage"`
 	ExternalSpeedTest bool           `json:"externalSpeedTest"`
 	Listen            string         `json:"listen"`
 	Database          string         `json:"database"`
@@ -42,6 +44,8 @@ func main() {
 	file := flag.String("config", "", "site JSON")
 	export := flag.String("export-preview", "", "export the latest validated snapshot and exit")
 	job := flag.String("traffic-job", "", "one-shot snapshot or backup (no HTTP listener)")
+	action := flag.String("storage-action", "", "one-shot Turso init, migrate, verify or restore")
+	output := flag.String("storage-output", "", "new SQLite path for restore")
 	flag.Parse()
 	cfg := config{Listen: *addr, Database: *dbPath, ArchiveDir: *archive, LocalCIDRs: strings.Split(*cidrFlag, ","), RetentionDays: 90}
 	cfg.Sources.Interfaces.WAN = *wan
@@ -91,6 +95,32 @@ func main() {
 	if cfg.Sources.Gateway.Address != "" && len(cidrs) == 0 {
 		log.Fatal("local CIDRs required for live capture")
 	}
+	if cfg.Storage.Driver == "turso" && cfg.ArchiveDir != "" {
+		log.Fatal("Turso requires archiveDir to be empty")
+	}
+	store, err := cfg.Storage.Resolve(cfg.Database)
+	if err != nil {
+		log.Fatal(err)
+	}
+	maintenance := *action != "" || *output != ""
+	lock, err := store.Lock(maintenance)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer lock.Close()
+	if maintenance {
+		if *job != "" || *file == "" || *export != "" || cfg.ArchiveDir != "" {
+			log.Fatal("storage actions require a dedicated configuration without archive imports")
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		n, err := store.Maintain(ctx, *action, *output)
+		if err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("storage %s complete: %d rows", *action, n)
+		return
+	}
 	if *job != "" {
 		if cfg.NamesFile != observe.TrafficNames(cfg.Database) || cfg.ArchiveDir != "" {
 			log.Fatal("traffic jobs require private name map and completed archive migration")
@@ -100,12 +130,12 @@ func main() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if err := cfg.Sources.RunTrafficJob(ctx, *job, cfg.Database, cidrs); err != nil {
+		if err := cfg.Sources.RunTrafficJob(ctx, *job, store, cidrs); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	db, e := traffic.Open(cfg.Database)
+	db, e := store.Open(context.Background())
 	if e != nil {
 		log.Fatal(e)
 	}
@@ -130,7 +160,7 @@ func main() {
 		}
 	}
 	if *export != "" {
-		date, err := traffic.LatestDate(db)
+		date, err := traffic.LatestDate(context.Background(), db)
 		if err != nil || date == "" {
 			log.Fatal("missing snapshot")
 		}
@@ -146,27 +176,23 @@ func main() {
 	}
 	monitor := observe.NewMonitor(cfg.Sources, names)
 	if cfg.Sources.Gateway.Address != "" {
-		monitor.WANHistory, e = observe.NewWANHistory(db)
-		if e != nil {
-			log.Print("WAN history unavailable")
-		}
+		monitor.WANHistory = observe.NewWANHistory(db)
 	}
 	if cfg.Sources.OpenClash.URL != "" {
-		monitor.Analytics, e = observe.NewAnalytics(db, cfg.Database, cfg.Sources.OpenClash.CountryDB, cfg.RetentionDays)
+		monitor.Analytics, e = observe.NewAnalytics(db, store, cfg.Sources.OpenClash.CountryDB, cfg.RetentionDays)
 		if e != nil {
 			log.Print("proxy history unavailable")
+		} else {
+			defer monitor.Analytics.Close()
 		}
 	}
-	reader, e := traffic.OpenReader(cfg.Database)
+	reader, e := store.Reader()
 	if e != nil {
 		log.Fatal("cannot open history reader")
 	}
 	defer reader.Close()
 	if cfg.Sources.Gateway.Address != "" {
-		monitor.Journal, e = observe.NewJournal(db, reader, cfg.RetentionDays)
-		if e != nil {
-			log.Fatal("cannot initialize observation history")
-		}
+		monitor.Journal = observe.NewJournal(db, reader, cfg.RetentionDays)
 	}
 	server := &http.Server{Addr: cfg.Listen, Handler: routes(reader, monitor, cfg.ExternalSpeedTest), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -296,7 +322,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		writeJSONStatus(w, status, map[string]any{"ok": ok, "service": "homelab", "mode": "live", "sources": sources})
 	})
 	mux.HandleFunc("GET /api/v1/traffic/current", func(w http.ResponseWriter, r *http.Request) {
-		date, e := traffic.LatestDate(db)
+		date, e := traffic.LatestDate(r.Context(), db)
 		if e != nil {
 			http.Error(w, "database unavailable", 500)
 			return
@@ -330,7 +356,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		writeJSON(w, v)
 	})
 	mux.HandleFunc("GET /api/v1/traffic/days", func(w http.ResponseWriter, r *http.Request) {
-		dates, e := traffic.ListDates(db)
+		dates, e := traffic.ListDates(r.Context(), db)
 		if e != nil {
 			http.Error(w, "database unavailable", 500)
 			return
@@ -341,7 +367,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 		end := r.URL.Query().Get("end")
 		if end == "" {
 			var err error
-			end, err = traffic.LatestHistoryDate(db)
+			end, err = traffic.LatestHistoryDate(r.Context(), db)
 			if err != nil {
 				http.Error(w, "database unavailable", 500)
 				return

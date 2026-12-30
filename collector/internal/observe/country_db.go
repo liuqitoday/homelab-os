@@ -84,6 +84,9 @@ func (db *countryDB) reload() error {
 }
 
 func (a *Analytics) Run(ctx context.Context) {
+	if a != nil && a.remoteQueue != nil {
+		go a.writeRemote(ctx)
+	}
 	if a == nil || a.countries.path == "" {
 		return
 	}

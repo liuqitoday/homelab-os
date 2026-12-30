@@ -6,6 +6,8 @@ import (
 	"errors"
 	"sort"
 	"time"
+
+	"homelab-os/collector/internal/storage"
 )
 
 type Snapshot struct {
@@ -97,7 +99,12 @@ func (g groups) devices(n Names) []Device {
 }
 func ReadSnapshot(ctx context.Context, db *sql.DB, date string, n Names) (Snapshot, error) {
 	out := Snapshot{Date: date}
-	data, err := readRows(ctx, db, date)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	data, err := readRows(ctx, tx, date)
 	if err != nil {
 		return out, err
 	}
@@ -110,15 +117,16 @@ func ReadSnapshot(ctx context.Context, db *sql.DB, date string, n Names) (Snapsh
 		out.RX += r.rx
 		g.add(r)
 	}
-	latest, err := LatestDate(db)
+	var latest sql.NullString
+	err = tx.QueryRowContext(ctx, "SELECT max(date) FROM snapshots WHERE status='ok'").Scan(&latest)
 	if err != nil {
 		return out, err
 	}
-	if date != latest {
+	if date != latest.String {
 		n.IP = nil
 	}
 	out.Devices = g.devices(n)
-	return out, nil
+	return out, tx.Commit()
 }
 
 type queryer interface {
@@ -126,21 +134,15 @@ type queryer interface {
 }
 
 func readRows(ctx context.Context, q queryer, date string) (map[string]raw, error) {
-	rows, err := q.QueryContext(ctx, "SELECT row_key,mac,ip,tx,rx,conns FROM counters WHERE date=?", date)
+	d, err := time.Parse(time.DateOnly, date)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string]raw{}
-	for rows.Next() {
-		var key string
-		var v raw
-		if err = rows.Scan(&key, &v.mac, &v.ip, &v.tx, &v.rx, &v.conns); err != nil {
-			return nil, err
-		}
-		out[key] = v
+	var window historyWindow
+	if err = window.load(ctx, q, d, date, date, nil); err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return window.counts[date], nil
 }
 
 // Compare raw counters before grouping by client. A disappearing row invalidates
@@ -174,15 +176,34 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 	if err != nil || !validDate(start) || start > end || start < minStart {
 		return out, ErrRange
 	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	var q interface {
+		queryer
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	} = db
+	var tx *sql.Tx
+	if !storage.Remote(db) {
+		tx, err = db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return out, err
+		}
+		defer tx.Rollback()
+		q = tx
+	}
+	// Read an ordered manifest before and after a paged cloud query. The
+	// archive writer replaces counters and imported_at in one transaction.
+	// A concurrent month-end correction must not yield a mixed interval.
+	manifest := func() (sql.NullString, string, error) {
+		var latest sql.NullString
+		var version string
+		err := q.QueryRowContext(ctx, `SELECT max(date),coalesce(group_concat(CASE WHEN date BETWEEN ? AND ? THEN date||':'||imported_at END),'')
+ FROM (SELECT date,imported_at FROM snapshots WHERE status='ok' ORDER BY date)`, start[:7]+"-01", end).Scan(&latest, &version)
+		return latest, version, err
+	}
+	latest, version, err := manifest()
 	if err != nil {
 		return out, err
 	}
-	defer tx.Rollback()
-	var latest sql.NullString
-	if err := tx.QueryRowContext(ctx, "SELECT max(date) FROM snapshots WHERE status='ok'").Scan(&latest); err != nil {
-		return out, err
-	}
+	var window historyWindow
 	// Reconstruct the last trustworthy baseline, including frozen runs that
 	// began before the selection, without loading a month's rows into memory.
 	first, _ := time.Parse(time.DateOnly, start[:7]+"-01")
@@ -196,14 +217,18 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 		date := d.Format(time.DateOnly)
 		// Archives are authoritative through the last snapshot. A later
 		// monthly delta may already include traffic from a missing day.
+		if date > latest.String && date < start {
+			continue
+		}
+		if err = window.load(ctx, q, d, end, latest.String, g); err != nil {
+			return out, err
+		}
 		if date > latest.String {
-			if date >= start {
-				p, err := readDay(ctx, tx, date, g)
-				if err != nil {
-					return out, err
-				}
-				out.Points = append(out.Points, p)
+			p, ok := window.days[date]
+			if !ok {
+				p = HistoryPoint{Start: date, Date: date, Kind: "missing"}
 			}
+			out.Points = append(out.Points, p)
 			continue
 		}
 		if d.Day() == 1 {
@@ -212,20 +237,10 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 			prior = nil
 			from = date
 		}
-		cur, err := readRows(ctx, tx, date)
-		if err != nil {
-			return out, err
-		}
+		cur := window.counts[date]
 		point := HistoryPoint{Start: date, Date: date, Kind: "missing"}
 		if len(cur) != 0 {
-			var wan *wanStatus
-			var w wanStatus
-			err = tx.QueryRowContext(ctx, "SELECT stamp,uptime,tx,rx FROM wan_status WHERE date=?", date).Scan(&w.stamp, &w.uptime, &w.tx, &w.rx)
-			if err == nil {
-				wan = &w
-			} else if err != sql.ErrNoRows {
-				return out, err
-			}
+			wan := window.wan[date]
 			delta, kind := archiveDifference(prev, cur, missing)
 			if kind == "stale" && idle(prior, wan) {
 				kind = "day"
@@ -274,7 +289,18 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 		n.IP = nil
 	}
 	out.Devices = g.devices(n)
-	return out, tx.Commit()
+	if tx != nil {
+		err = tx.Commit()
+	} else {
+		current, after, e := manifest()
+		if e != nil {
+			return History{}, e
+		}
+		if latest != current || version != after {
+			return History{}, errors.New("traffic archive changed during query")
+		}
+	}
+	return out, err
 }
 
 // Quarantine affected devices for this interval only. Keep the untouched

@@ -7,6 +7,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"homelab-os/collector/internal/storage"
 )
 
 // Only successful consecutive observations can establish a change. A lease
@@ -40,15 +42,8 @@ type Event struct {
 	Band   string `json:"band,omitempty"`
 }
 
-func NewJournal(db, reader *sql.DB, days int) (*Journal, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS port_intervals (stamp INTEGER, id TEXT, rx INTEGER, tx INTEGER, duration REAL, PRIMARY KEY(stamp,id)) WITHOUT ROWID;
- CREATE TABLE IF NOT EXISTS device_events (stamp INTEGER, mac TEXT, kind TEXT, band TEXT, PRIMARY KEY(stamp,mac,kind)) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS events_by_mac ON device_events(mac,stamp);
- CREATE TABLE IF NOT EXISTS device_observations(stamp INTEGER PRIMARY KEY);`)
-	if err != nil {
-		return nil, err
-	}
-	return &Journal{db: db, reader: reader, days: min(days, 90), queue: make(chan observationBatch, 8)}, nil
+func NewJournal(db, reader *sql.DB, days int) *Journal {
+	return &Journal{db: db, reader: reader, days: min(days, 90), queue: make(chan observationBatch, 8)}
 }
 
 func (j *Journal) Run(ctx context.Context) {
@@ -93,7 +88,11 @@ func (b *observationBatch) addPort(id string, old, cur *counters) {
 }
 
 func (j *Journal) write(ctx context.Context, b observationBatch) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	timeout := time.Second
+	if storage.Remote(j.db) {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tx, err := j.db.BeginTx(ctx, nil)
 	if err != nil {

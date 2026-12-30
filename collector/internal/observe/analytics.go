@@ -5,36 +5,34 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"maps"
 	"net/netip"
 	"strings"
 	"time"
 
 	mmdb "github.com/oschwald/maxminddb-golang/v2"
-	"homelab-os/collector/internal/traffic"
+	"homelab-os/collector/internal/storage"
 )
 
 // Only observed OpenClash intervals are stored. Raw destination IPs and
 // connection IDs never enter the database. All dimensions use the same cut.
 type Analytics struct {
-	db        *sql.DB
-	reader    *sql.DB
-	countries countryDB
-	retention int64
+	remoteQueue chan proxyObservation
+	db          *sql.DB
+	reader      *sql.DB
+	countries   countryDB
+	retention   int64
 }
 
-func NewAnalytics(db *sql.DB, path, file string, days int) (*Analytics, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS proxy_usage (
- minute INTEGER, country TEXT, via INTEGER, domain TEXT, rule TEXT, node TEXT, mac TEXT,
- up INTEGER, down INTEGER, conns INTEGER,
- PRIMARY KEY(minute,country,via,domain,rule,node,mac)) WITHOUT ROWID;
- CREATE TABLE IF NOT EXISTS proxy_coverage (minute INTEGER PRIMARY KEY, seconds INTEGER)`)
-	if err != nil {
-		return nil, err
-	}
+func NewAnalytics(db *sql.DB, store storage.Store, file string, days int) (*Analytics, error) {
 	a := &Analytics{db: db, reader: db, retention: int64(min(90, days)) * 86400}
-	if path != "" {
-		// Separate WAL reader: long reports cannot queue telemetry or archive writes.
-		a.reader, err = traffic.OpenReader(path)
+	if storage.Remote(db) {
+		a.remoteQueue = make(chan proxyObservation, 1)
+	}
+	if store.Path != "" {
+		var err error
+		// Separate report pool: long reports cannot queue telemetry or archive writes.
+		a.reader, err = store.Reader()
 		if err != nil {
 			return nil, err
 		}
@@ -42,6 +40,12 @@ func NewAnalytics(db *sql.DB, path, file string, days int) (*Analytics, error) {
 	}
 	a.countries.path = file
 	return a, nil
+}
+
+func (a *Analytics) Close() {
+	if a.reader != a.db {
+		a.reader.Close()
+	}
 }
 
 var excluded = []netip.Prefix{
@@ -83,6 +87,36 @@ type usageKey struct {
 	domain, rule, node, mac string
 }
 type usage struct{ up, down, conns uint64 }
+
+type proxyObservation struct {
+	cur     *proxyTrafficSnapshot
+	clients []Client
+}
+
+// The monitor owns the original snapshots. The cloud worker gets a private
+// copy because record marks connections counted only after a confirmed commit.
+func (a *Analytics) enqueue(cur *proxyTrafficSnapshot, clients []Client) {
+	if cur != nil {
+		cur = &proxyTrafficSnapshot{at: cur.at, connections: maps.Clone(cur.connections)}
+	}
+	select {
+	case a.remoteQueue <- proxyObservation{cur, clients}:
+	default:
+		log.Print("proxy history queue full")
+	}
+}
+func (a *Analytics) writeRemote(ctx context.Context) {
+	var prev *proxyTrafficSnapshot
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case v := <-a.remoteQueue:
+			a.record(ctx, prev, v.cur, v.clients)
+			prev = v.cur
+		}
+	}
+}
 
 func (a *Analytics) record(ctx context.Context, prev, cur *proxyTrafficSnapshot, clients []Client) {
 	if !validInterval(prev, cur) {
@@ -130,7 +164,11 @@ func (a *Analytics) record(ctx context.Context, prev, cur *proxyTrafficSnapshot,
 	if !measured {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	timeout := 400 * time.Millisecond
+	if a.remoteQueue != nil {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := a.store(ctx, cur.at.Unix(), cur.at.Unix()-prev.at.Unix(), batch); err != nil {
 		if !errors.Is(err, context.Canceled) {

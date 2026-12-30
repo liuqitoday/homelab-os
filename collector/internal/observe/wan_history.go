@@ -6,11 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"homelab-os/collector/internal/storage"
 )
 
 // The checkpoint and at most 90 daily aggregates are one atomic record. No
 // addresses, interface names or raw session identifiers enter the journal.
-type WANHistory struct{ db *sql.DB }
+type WANHistory struct {
+	db    *sql.DB
+	queue chan wanObservation
+}
+
+type wanObservation struct {
+	at     time.Time
+	status *WANStatus
+}
 
 type wanDay struct{ Redials, IPv4, Prefix int }
 type wanJournal struct {
@@ -19,13 +29,52 @@ type wanJournal struct {
 	Days                  map[string]wanDay
 }
 
-func NewWANHistory(db *sql.DB) (*WANHistory, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS wan_checkpoint (
- id INTEGER PRIMARY KEY CHECK(id=1), journal TEXT NOT NULL, checksum TEXT NOT NULL)`)
-	if err != nil {
-		return nil, err
+func NewWANHistory(db *sql.DB) *WANHistory {
+	h := &WANHistory{db: db}
+	if storage.Remote(db) {
+		h.queue = make(chan wanObservation, 1)
 	}
-	return &WANHistory{db}, nil
+	return h
+}
+
+// The monitor holds its state lock here. Never wait on the network under it.
+func (h *WANHistory) record(ctx context.Context, now time.Time, w *WANStatus) {
+	if h.queue == nil {
+		h.observe(ctx, now, w)
+		return
+	}
+	select {
+	case h.queue <- wanObservation{now, w}:
+	default:
+	}
+}
+
+// Only reuse confirmed results for unchanged keys on the same calendar day.
+// Replace the state pointer; an old HTTP response may still reference it.
+func (m *Monitor) runWANHistory(ctx context.Context) {
+	h := m.WANHistory
+	var last WANStatus
+	var day string
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case v := <-h.queue:
+			w := *v.status
+			date := v.at.In(proxyTimeZone).Format(time.DateOnly)
+			if day == date && last.Redials != nil && !changedLink(&last, &w) && last.IPv4 == w.IPv4 && last.Prefix == w.Prefix {
+				w.Redials = last.Redials
+			} else {
+				h.observe(ctx, v.at, &w)
+			}
+			last, day = w, date
+			m.mu.Lock()
+			if m.state.WANStatus == v.status {
+				m.state.WANStatus = &w
+			}
+			m.mu.Unlock()
+		}
+	}
 }
 
 // An incomplete or damaged journal must not look like zero reconnects.
@@ -34,7 +83,11 @@ func (h *WANHistory) observe(ctx context.Context, now time.Time, w *WANStatus) {
 	if !w.Up || w.Protocol != "pppoe" || w.session == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	timeout := 300 * time.Millisecond
+	if h.queue != nil {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	now = now.In(time.FixedZone("CST", 8*60*60))
 	day, cut := now.Format(time.DateOnly), now.AddDate(0, 0, -89).Format(time.DateOnly)
