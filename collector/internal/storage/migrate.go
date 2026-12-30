@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // The allowlist is also the readback order. Only project-owned identifiers
@@ -34,6 +36,21 @@ type page struct {
 	cols []string
 	rows [][]any
 	last []any
+}
+
+// Durations originate as whole nanoseconds. Hrana's JSON float conversion
+// can round by one representable value. Only tolerate that when both values
+// describe exactly the same positive measurement at the source resolution.
+func (t table) equal(a, b []any) bool {
+	if reflect.DeepEqual(a, b) {
+		return true
+	}
+	if t.name != "port_intervals" || len(a) != 5 || len(b) != 5 || !reflect.DeepEqual(a[:4], b[:4]) {
+		return false
+	}
+	x, ok := a[4].(float64)
+	y, valid := b[4].(float64)
+	return ok && valid && x > 0 && y > 0 && !math.IsInf(x, 0) && !math.IsInf(y, 0) && math.Nextafter(x, y) == y && math.Round(x*1e9) == math.Round(y*1e9)
 }
 
 func (t table) read(ctx context.Context, q queryer, after []any) (page, error) {
@@ -148,7 +165,7 @@ func transfer(ctx context.Context, src queryer, dst *sql.DB, write bool) (int, e
 				return 0, fmt.Errorf("schema or count mismatch: %s", t.name)
 			}
 			for i, row := range b.rows {
-				if !reflect.DeepEqual(a.rows[i], row) {
+				if !t.equal(a.rows[i], row) {
 					return 0, fmt.Errorf("row mismatch: %s", t.name)
 				}
 			}
@@ -162,8 +179,16 @@ func transfer(ctx context.Context, src queryer, dst *sql.DB, write bool) (int, e
 					return 0, fmt.Errorf("copy %s: %w", t.name, err)
 				}
 				b, err = t.read(ctx, dst, after)
-				if err != nil || !reflect.DeepEqual(a, b) {
+				if err != nil {
+					return 0, fmt.Errorf("readback %s: %w", t.name, err)
+				}
+				if !reflect.DeepEqual(a.cols, b.cols) || len(a.rows) != len(b.rows) || !reflect.DeepEqual(a.last, b.last) {
 					return 0, fmt.Errorf("readback failed: %s", t.name)
+				}
+				for i, row := range b.rows {
+					if !t.equal(a.rows[i], row) {
+						return 0, fmt.Errorf("readback mismatch: %s", t.name)
+					}
 				}
 			}
 			total += len(a.rows)
@@ -279,6 +304,9 @@ func (s Store) Maintain(ctx context.Context, action, output string) (int, error)
 	if s.remote == nil {
 		return 0, errors.New("storage action requires Turso configuration")
 	}
+	// Dedicated CLI client. Bulk copies may run over a slower link than
+	// interactive reports; do not change the service's polling deadlines.
+	s.remote = &client{url: s.remote.url, token: s.remote.token, http: s.remote.http, bulkTimeout: 40 * time.Second}
 	if action == "restore" {
 		return s.restore(ctx, output)
 	}

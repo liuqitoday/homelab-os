@@ -19,10 +19,11 @@ import (
 // single atomic batch per probe. Use the Hrana 3 HTTP subset for these only.
 // https://github.com/tursodatabase/libsql/blob/main/docs/HRANA_3_SPEC.md
 type client struct {
-	url, token string
-	http       *http.Client
-	index      atomic.Uint64
-	baseline   atomic.Pointer[baseline]
+	url, token  string
+	http        *http.Client
+	index       atomic.Uint64
+	baseline    atomic.Pointer[baseline]
+	bulkTimeout time.Duration
 }
 type stream struct {
 	*client
@@ -89,7 +90,7 @@ func (s *stream) send(ctx context.Context, p pipeline) (response, error) {
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, max(timeout, s.bulkTimeout))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/v3/pipeline", bytes.NewReader(b))
 	if err != nil {

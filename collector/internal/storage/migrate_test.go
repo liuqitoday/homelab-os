@@ -1,9 +1,24 @@
 package storage
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 )
+
+func TestPortDurationRoundTrip(t *testing.T) {
+	tbl := table{"port_intervals", "stamp,id"}
+	values := func(s float64) []any { return []any{int64(1), "port", int64(42), int64(100), s} }
+	a := values(5.123456789)
+	b := values(math.Nextafter(5.123456789, 6))
+	if !tbl.equal(a, b) || tbl.equal(a, values(5.123456790)) || tbl.equal(a, values(math.Nextafter(b[4].(float64), 6))) {
+		t.Fatal("duration precision mismatch")
+	}
+	b[2] = int64(43)
+	if tbl.equal(a, b) {
+		t.Fatal("allowed byte difference")
+	}
+}
 
 func TestTransferResumesOnlyAnIdenticalPrefix(t *testing.T) {
 	ctx := t.Context()
