@@ -6,6 +6,7 @@ import { createServer } from "vite";
 let flow;
 let stats;
 let types;
+let graph;
 let vite;
 test.before(async () => {
   vite = await createServer({
@@ -14,6 +15,7 @@ test.before(async () => {
   });
   flow = await vite.ssrLoadModule("/src/features/topology/flowTube.ts");
   types = await vite.ssrLoadModule("/src/features/topology/topologyTypes.ts");
+  graph = await vite.ssrLoadModule("/src/features/topology/topologyBuilders.ts");
   stats = await vite.ssrLoadModule("/src/features/clients/latencyStats.ts");
 });
 test.after(() => vite.close());
@@ -44,6 +46,40 @@ test("a very large tree keeps the particle count bounded", () => {
   const edges = Array.from({ length: 200 }, (_, i) => edge("gw", `c${i}`, 0, 0, 300, i * 90));
   const total = flow.particleCounts(flow.buildTubes(edges, false)).reduce((a, b) => a + b, 0);
   assert.ok(total <= flow.MAX_PARTICLES);
+});
+
+test("topology leaves, branches and active filtering use only visible live throughput", () => {
+  const client = (id, fields) => ({ id, name: id, ip: id, kind: "tv", online: true, band: "wired", uplinkNodeId: "router", ...fields });
+  const clients = [
+    client("active", { rates: { openClash: { rxMbps: 0.001, txMbps: 0 } } }),
+    client("history", { rxMbps: 100, rates: { recent: { rxMbps: 30 } } }),
+    client("idle", { rates: { openClash: { rxMbps: 0 } } }),
+    client("offline", { online: false, rates: { openClash: { txMbps: 10 } } }),
+  ];
+  const projected = types.topologyRates(clients, true, true);
+  const opts = { showOnline: true, showOffline: true, uplinkFilter: "all", bandFilter: "all", query: "" };
+  assert.deepEqual(types.filterTopologyClients(projected, { ...opts, onlyActiveRate: true }).map((c) => c.id), ["active"]);
+  const snap = { router: { wan1DownMbps: 80 }, clients: projected, apNodes: [] };
+  const { nodes, edges } = graph.buildTopologyGraph({
+    snap, groupBy: "type", ...types.groupTopologyClients(projected, "type"),
+    collapsed: {}, onlineCount: 3, narrow: false, orientation: "horizontal",
+  });
+  const node = (id) => nodes.find((n) => n.id === id);
+  assert.equal(node("active").txMbps, 0);
+  assert.equal(node("idle").rxMbps, 0);
+  assert.equal(node("idle").txMbps, undefined);
+  assert.equal(node("history").rxMbps, undefined);
+  assert.equal(node("offline").txMbps, undefined);
+  assert.equal(edges.find((e) => e.to === "active").rxMbps, 0.001);
+  assert.equal(node("ssid-router-wired").rxMbps, 0.001);
+  assert.equal(node("gateway").rxMbps, 80);
+  assert.equal(types.rateLabel(0.00001, false).trim(), "<0.1 Kbps");
+  assert.equal(types.rateLabel(0, false).trim(), "0 Kbps");
+  assert.equal(types.rateLabel(undefined, false).trim(), "—");
+  for (const unavailable of [types.topologyRates(clients, true, false), types.topologyRates(clients, false, true)]) {
+    assert.deepEqual(types.measuredRates(unavailable), { rxMbps: undefined, txMbps: undefined });
+  }
+  assert.equal(types.topologyRates([client("demo", { txMbps: 5 })], true, false)[0].txMbps, 5);
 });
 
 test("latency summary leaves lost packets out of the averages", () => {

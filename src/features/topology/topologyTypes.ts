@@ -1,6 +1,6 @@
 import { tr } from "../../i18n/index.ts";
 import type { ClientDevice, DeviceKind, NetworkSnapshot } from "../../types/network";
-import { formatClientRate } from "../../engine/formatters";
+import { clientRate, formatClientRate } from "../clients/clientRates";
 
 export type TopologyGroupBy = "type" | "link";
 export type DeviceCategoryKey = "cat-personal" | "cat-media" | "cat-iot";
@@ -120,6 +120,18 @@ export function rateLabel(rate: number | undefined, narrow: boolean): string {
   return narrow ? text.replace(/ ([KMG])bps$/, "$1").replace(" bps", "b") : " " + text;
 }
 
+// The topology graph uses directional throughput for leaves, branch totals and flow particles.
+// Project the live source into those fields locally; the shared snapshot also holds historical rates.
+export function topologyRates(clients: ClientDevice[], live: boolean, sampleFresh: boolean) {
+  const measured = (value?: number) => value != null && Number.isFinite(value) && value >= 0 ? value : undefined;
+  return clients.map((c) => {
+    const rate = live && (!c.rates || sampleFresh) ? clientRate(c, "openClash") : undefined;
+    const rxMbps = measured(rate?.rxMbps);
+    const txMbps = measured(rate?.txMbps);
+    return rxMbps === c.rxMbps && txMbps === c.txMbps ? c : { ...c, rxMbps, txMbps };
+  });
+}
+
 export function readStored(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -218,7 +230,7 @@ export function filterTopologyClients(
       if (opts.onlyActiveRate) {
         const rateSum =
           (typeof c.rxMbps === "number" ? c.rxMbps : 0) + (typeof c.txMbps === "number" ? c.txMbps : 0);
-        if (rateSum < 0.02) return false;
+        if (rateSum <= 0) return false;
       }
       if (opts.uplinkFilter && opts.uplinkFilter !== "all" && c.uplinkNodeId !== opts.uplinkFilter) return false;
       if (opts.bandFilter !== "all" && c.band !== opts.bandFilter) return false;

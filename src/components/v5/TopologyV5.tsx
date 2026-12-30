@@ -1,9 +1,12 @@
 import { tr } from "../../i18n/index.ts";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { IconSearch as Search } from "./KubaiIcons";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
+import { LiveRefresh } from "../../engine/visiblePolling";
+import { topologyRates } from "../../features/topology/topologyTypes";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
+import { useFreshInterval } from "../../hooks/useFreshInterval";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import { UniFiFlowTopology, type TopologyGroupBy } from "../UniFiFlowTopology";
 import { CapsuleSeg, UniFiCheckbox } from "./UniFiPrimitives";
@@ -45,9 +48,17 @@ function isApInfra(c: ClientDevice): boolean {
  */
 export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) {
   const storeSlice = useTelemetrySlice(selectTopologySlice, shallowEqual);
-  const snap = useMemo<NetworkSnapshot>(
+  const raw = useMemo<NetworkSnapshot>(
     () => snapProp ?? { ...BASE_SNAP, ...storeSlice },
     [snapProp, storeSlice],
+  );
+  const live = useContext(LiveRefresh) && raw.freshness === "live";
+  const scopedRates = raw.clients.some((c) => c.rates);
+  const deadline = raw.clients.find((c) => c.rates?.openClash)?.rates?.openClash?.expiresAt;
+  const sampleFresh = useFreshInterval(deadline);
+  const snap = useMemo(
+    () => ({ ...raw, clients: topologyRates(raw.clients, live, sampleFresh) }),
+    [raw, live, sampleFresh],
   );
   const compact = useCompactLayout();
   const [query, setQuery] = useState("");
@@ -107,8 +118,10 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
   return (
     <div className={`flex flex-col ${!compact ? "min-h-0 flex-1 overflow-hidden" : ""}`}>
       {/* Mobile Grouping Strip */}
-      <div className="flex items-center justify-end gap-2 px-4 pt-3 pb-2 md:hidden">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2 md:hidden">
+        {scopedRates && <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-2)]">{tr("OpenClash 实时")}</span>}
         <CapsuleSeg
+          className="ml-auto"
           value={groupBy}
           onChange={setGroupBy}
           options={[
@@ -198,6 +211,7 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
             </div>
 
             <div className="mt-auto space-y-1.5 border-t border-[var(--u5-border)] px-2 pt-3 text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              {scopedRates && <div className="font-medium text-[var(--u5-ink-2)]">{tr("OpenClash 实时")}</div>}
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-[var(--rate-up)]" />
                 <span>{tr("上行流速粒子")}</span>
@@ -225,15 +239,13 @@ export function TopologyV5({ snap: snapProp, onSelectClient }: TopologyV5Props) 
         </div>
       ) : (
         /* ===================== MOBILE TOPOLOGY VIEW ===================== */
-        <div className="flex h-[calc(100dvh-132px-env(safe-area-inset-top)-env(safe-area-inset-bottom))] min-h-[420px] flex-col bg-[var(--u5-canvas)]">
-          <UniFiFlowTopology
-            snap={snap}
-            groupBy={groupBy}
-            bandFilter="all"
-            query=""
-            onSelectClient={onSelectClient}
-          />
-        </div>
+        <UniFiFlowTopology
+          snap={snap}
+          groupBy={groupBy}
+          bandFilter="all"
+          query=""
+          onSelectClient={onSelectClient}
+        />
       )}
     </div>
   );

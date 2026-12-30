@@ -98,7 +98,6 @@ export function TopologyNodeOverlay({
       {nodes.map((node) => {
         const isSsidNode = node.kind === "ssid";
         const clickable = Boolean(node.clientId) || (isSsidNode && !forceExpandSsids);
-        const isIdle = (node.rxMbps ?? 0) + (node.txMbps ?? 0) <= 0.00005;
         const isCollapsed = node.collapsibleKey ? Boolean(collapsed[node.collapsibleKey]) : false;
 
         const junctionOffsetX = node.kind === "gateway" ? 56 : isSsidNode ? (narrow ? 60 : 84) : 36;
@@ -154,10 +153,10 @@ export function TopologyNodeOverlay({
                 )}
                 {node.kind !== "isp" && (
                   <div className="mt-0.5 flex items-center gap-1 md:gap-1.5 whitespace-nowrap u5-mono text-[length:var(--u5-fs-xs)]">
-                    <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-up)]"}>
+                    <span className={node.txMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-up)]"}>
                       ↑{rateLabel(node.txMbps, narrow)}
                     </span>
-                    <span className={isIdle ? "text-[var(--u5-ink-3)]/60" : "text-[var(--rate-down)]"}>
+                    <span className={node.rxMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-down)]"}>
                       ↓{rateLabel(node.rxMbps, narrow)}
                     </span>
                   </div>

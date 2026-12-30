@@ -1,9 +1,10 @@
 import { tr } from "../../i18n/index.ts";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import type { AuditWindow } from "../../features/clients/useClientLogs";
 import { createLiveBaseSnapshot } from "../../engine/liveAdapter";
 import { useCompactLayout } from "../../hooks/useCompactLayout";
+import { useFreshInterval } from "../../hooks/useFreshInterval";
 import { shallowEqual, useTelemetrySlice, type TelemetryState } from "../../store/telemetryStore";
 import type { ClientModalTab } from "./ClientDetailLogsPanel";
 import type { RateSource } from "../../features/clients/clientRates";
@@ -39,20 +40,6 @@ const selectClientsSlice = (s: TelemetryState) => ({
   router: s.snap.router,
   ispTimeline: s.snap.ispTimeline,
 });
-
-// Each source publishes one interval for the whole batch. No network reads.
-function useFreshInterval(deadline?: number) {
-  const subscribe = useCallback((notify: () => void) => {
-    if (!deadline || deadline <= Date.now()) return () => {};
-    const timer = window.setTimeout(notify, deadline - Date.now() + 1);
-    document.addEventListener("visibilitychange", notify);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", notify);
-    };
-  }, [deadline]);
-  return useSyncExternalStore(subscribe, () => deadline != null && Date.now() < deadline, () => false);
-}
 
 export function ClientsV5({
   snap: snapProp,

@@ -93,45 +93,36 @@ function MobileClientList({
 }) {
   return (
     <div className="divide-y divide-[var(--u5-hairline)] border-t border-[var(--u5-hairline)]">
-      {clients.map((c) => {
-        const hasRate = (c.rxMbps ?? 0) + (c.txMbps ?? 0) > 0.0005;
-        return (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => onSelectClient(c.id)}
-            className="flex min-h-[48px] w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors active:bg-[var(--u5-hover)]"
-          >
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--u5-r-xs)] bg-[var(--u5-subtle)]">
-              <HardwareGlyph kind={c.kind} size="xs" />
+      {clients.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          onClick={() => onSelectClient(c.id)}
+          className="flex min-h-[48px] w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors active:bg-[var(--u5-hover)]"
+        >
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--u5-r-xs)] bg-[var(--u5-subtle)]">
+            <HardwareGlyph kind={c.kind} size="xs" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink)]">
+              {c.alias || c.name}
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[length:var(--u5-fs-sm)] font-medium text-[var(--u5-ink)]">
-                {c.alias || c.name}
-              </div>
-              <div className="u5-mono flex items-center gap-1.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                <span className="truncate">{formatClientLinkTag(c)}</span>
-                {typeof c.signalDbm === "number" && c.signalDbm < 0 && (
-                  <span className={`shrink-0 font-medium ${wifiSignalTextClass(c.signalDbm)}`}>
-                    {c.signalDbm} dBm
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="u5-mono shrink-0 text-right text-[length:var(--u5-fs-xs)]">
-              {hasRate ? (
-                <div className="flex flex-col items-end leading-tight">
-                  <span className="text-[var(--rate-up)]">↑{rateLabel(c.txMbps, true)}</span>
-                  <span className="text-[var(--rate-down)]">↓{rateLabel(c.rxMbps, true)}</span>
-                </div>
-              ) : (
-                <span className="text-[var(--u5-ink-3)]">{c.ip}</span>
+            <div className="u5-mono flex items-center gap-1.5 truncate text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
+              <span className="truncate">{formatClientLinkTag(c)}</span>
+              {typeof c.signalDbm === "number" && c.signalDbm < 0 && (
+                <span className={`shrink-0 font-medium ${wifiSignalTextClass(c.signalDbm)}`}>
+                  {c.signalDbm} dBm
+                </span>
               )}
             </div>
-            <ChevronRight size={14} className="shrink-0 text-[var(--u5-ink-3)]" />
-          </button>
-        );
-      })}
+          </div>
+          <div className="u5-mono flex shrink-0 flex-col items-end whitespace-nowrap text-[length:var(--u5-fs-xs)] leading-tight">
+            <span className={c.txMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-up)]"}>↑{rateLabel(c.txMbps, false)}</span>
+            <span className={c.rxMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-down)]"}>↓{rateLabel(c.rxMbps, false)}</span>
+          </div>
+          <ChevronRight size={14} className="shrink-0 text-[var(--u5-ink-3)]" />
+        </button>
+      ))}
     </div>
   );
 }
@@ -225,7 +216,7 @@ function MobileApBranchCard({
   onToggleKey: (key: string) => void;
   onSelectClient: (clientId: string) => void;
 }) {
-  const active = (branch.rxMbps ?? 0) + (branch.txMbps ?? 0) > 0.0005;
+  const active = (branch.rxMbps ?? 0) + (branch.txMbps ?? 0) > 0;
   const apTitle = shortApTitle(branch.ap);
   const channelText = [branch.ap.channel5g, branch.ap.channel24g].filter(Boolean).join(" / ");
   const meshMeta = [
@@ -287,10 +278,10 @@ function MobileApBranchCard({
               {tr("{0} 台", branch.clients.length)}
             </div>
             <div className="flex items-center justify-end gap-1 text-[length:var(--u5-fs-xs)]">
-              <span className={active ? "text-[var(--rate-up)]" : "text-[var(--u5-ink-3)]/70"}>
+              <span className={branch.txMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-up)]"}>
                 ↑{rateLabel(branch.txMbps, true)}
               </span>
-              <span className={active ? "text-[var(--rate-down)]" : "text-[var(--u5-ink-3)]/70"}>
+              <span className={branch.rxMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-down)]"}>
                 ↓{rateLabel(branch.rxMbps, true)}
               </span>
             </div>
@@ -422,7 +413,7 @@ export function MobileTopologyTree({
   };
 
   const wiredRates = useMemo(() => measuredRates(wiredDirect), [wiredDirect]);
-  const wiredActive = (wiredRates.rxMbps ?? 0) + (wiredRates.txMbps ?? 0) > 0.0005;
+  const wiredActive = (wiredRates.rxMbps ?? 0) + (wiredRates.txMbps ?? 0) > 0;
   const upPortCount = snap.ports.length && snap.ports.every((p) => p.status !== "unknown")
     ? snap.ports.filter((p) => p.status.startsWith("up")).length
     : undefined;
@@ -451,7 +442,7 @@ export function MobileTopologyTree({
       <div
         role="region"
         aria-label={tr("网络拓扑结构")}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain bg-[var(--u5-m-bg)] px-4 pt-1 pb-6"
+        className="flex flex-col bg-[var(--u5-m-bg)] px-4 pt-1 pb-6"
       >
         {/* Top WAN Node */}
         <div className="u5-m-card flex min-h-[54px] items-center justify-between gap-3 px-3.5 py-2.5">
@@ -545,10 +536,10 @@ export function MobileTopologyTree({
                     </div>
                   </div>
                   <div className="u5-mono shrink-0 text-right text-[length:var(--u5-fs-xs)]">
-                    <div className={wiredActive ? "text-[var(--rate-up)]" : "text-[var(--u5-ink-3)]/70"}>
+                    <div className={wiredRates.txMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-up)]"}>
                       ↑{rateLabel(wiredRates.txMbps, true)}
                     </div>
-                    <div className={wiredActive ? "text-[var(--rate-down)]" : "text-[var(--u5-ink-3)]/70"}>
+                    <div className={wiredRates.rxMbps == null ? "text-[var(--u5-ink-3)]" : "text-[var(--rate-down)]"}>
                       ↓{rateLabel(wiredRates.rxMbps, true)}
                     </div>
                   </div>
