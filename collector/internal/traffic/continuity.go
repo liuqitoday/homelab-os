@@ -7,9 +7,9 @@ import (
 
 // Only live counters have a rolling baseline. Keep track of vanished keys
 // in the same transaction; a returning monthly counter is not new traffic.
-func changedDevices(ctx context.Context, tx *sql.Tx, prev, cur map[string]raw) (map[string]bool, error) {
+func changedDevices(ctx context.Context, reader queryer, tx *sql.Tx, prev, cur map[string]raw) (map[string]bool, error) {
 	invalid := make(map[string]bool)
-	rows, err := tx.QueryContext(ctx, "SELECT row_key FROM missing_counters")
+	rows, err := reader.QueryContext(ctx, "SELECT row_key FROM missing_counters")
 	if err != nil {
 		return nil, err
 	}

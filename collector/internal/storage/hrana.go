@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // The collector needs read-only transactions, bounded response sizes and a
@@ -21,6 +22,7 @@ type client struct {
 	url, token string
 	http       *http.Client
 	index      atomic.Uint64
+	baseline   atomic.Pointer[baseline]
 }
 type stream struct {
 	*client
@@ -71,6 +73,24 @@ func (s *stream) send(ctx context.Context, p pipeline) (response, error) {
 	if err != nil || len(b) > 8<<20 {
 		return out, errors.New("invalid or oversized Turso request")
 	}
+	// Large archive values may take longer than an interactive query. Never
+	// extend the caller's deadline, and never hold a live write lock for a download.
+	timeout, limit := 5*time.Second, 4<<20
+	if len(b) > 128<<10 {
+		timeout = 30 * time.Second
+	}
+	for _, r := range p.Requests {
+		if r.Batch == nil {
+			continue
+		}
+		for _, st := range r.Batch.Steps {
+			if st.Statement.Rows && st.Statement.SQL == readBaselineSQL {
+				timeout, limit = 45*time.Second, 8<<20
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base+"/v3/pipeline", bytes.NewReader(b))
 	if err != nil {
 		return out, errProtocol
@@ -88,18 +108,10 @@ func (s *stream) send(ctx context.Context, p pipeline) (response, error) {
 	if res.StatusCode != http.StatusOK {
 		return out, fmt.Errorf("Turso HTTP %d", res.StatusCode)
 	}
-	// A 5 MiB binary baseline needs almost 7 MiB in the wire format.
-	limit := 4 << 20
-	for _, r := range p.Requests {
-		if r.Batch != nil {
-			for _, st := range r.Batch.Steps {
-				if st.Statement.Rows && strings.Contains(st.Statement.SQL, " FROM baseline") {
-					limit = 8 << 20
-				}
-			}
-		}
-	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
+	if ctx.Err() != nil {
+		return out, ctx.Err()
+	}
 	if err != nil || len(data) > limit || json.Unmarshal(data, &out) != nil || len(out.Results) != len(p.Requests) {
 		return out, errProtocol
 	}

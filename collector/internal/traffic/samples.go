@@ -54,20 +54,32 @@ func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 	if err != nil {
 		return err
 	}
+	var prev []byte
+	var start int64
+	remote := storage.Remote(db)
+	if remote {
+		// A baseline download can outlive a libSQL transaction. Read the
+		// immutable version first and validate its stamp under the write lock.
+		start, prev, err = storage.CaptureBaseline(ctx, db)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var prev []byte
-	var start int64
-	if storage.Remote(db) {
-		start, prev, err = storage.ReadBaseline(ctx, tx)
+	var reader queryer = tx
+	if remote {
+		// Do not open a server transaction until the upload has arrived. The
+		// baseline stamp guards both this read and any missing-counter changes.
+		reader = db
 	} else {
 		err = tx.QueryRowContext(ctx, "SELECT stamp,body FROM baseline WHERE id=1").Scan(&start, &prev)
-	}
-	if err != nil && err != sql.ErrNoRows {
-		return err
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
 	}
 	kind := "baseline"
 	var up, down *uint64
@@ -93,7 +105,7 @@ func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 			if err != nil {
 				return err
 			}
-			invalid, err := changedDevices(ctx, tx, prior, cur)
+			invalid, err := changedDevices(ctx, reader, tx, prior, cur)
 			if err != nil {
 				return err
 			}
@@ -120,13 +132,21 @@ func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 			}
 		}
 	}
+	if remote {
+		// A concurrent capture changes the stamp. In that case CASE yields NULL
+		// for the NOT NULL start column and the entire conditional batch rolls back.
+		expected := sql.NullInt64{Int64: start, Valid: len(prev) > 0}
+		_, err = tx.ExecContext(ctx, `INSERT INTO samples VALUES(?,CASE WHEN (SELECT stamp FROM baseline WHERE id=1) IS ? THEN ? END,?,?,?)`, now.Unix(), expected, start, kind, up, down)
+	} else {
+		_, err = tx.ExecContext(ctx, "INSERT INTO samples VALUES(?,?,?,?,?)", now.Unix(), start, kind, up, down)
+	}
+	if err != nil {
+		return err
+	}
 	if kind != "stale" {
-		if err = storage.WriteBaseline(ctx, tx, storage.Remote(db), now.Unix(), body); err != nil {
+		if err = storage.WriteBaseline(ctx, tx, remote, now.Unix(), body); err != nil {
 			return err
 		}
-	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO samples VALUES(?,?,?,?,?)", now.Unix(), start, kind, up, down); err != nil {
-		return err
 	}
 	for _, d := range g.devices(Names{}) {
 		if rates != nil && validMAC(d.MAC) {
@@ -158,7 +178,13 @@ func capture(ctx context.Context, db *sql.DB, stamp time.Time, body []byte, cidr
 			return err
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if remote && kind != "stale" {
+		storage.RememberBaseline(db, now.Unix(), body)
+	}
+	return nil
 }
 
 // ClientRate is scoped to one source and one measured interval (Unix ms).

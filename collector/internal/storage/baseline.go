@@ -13,9 +13,37 @@ import (
 // chunks are one gzip stream (with length and CRC), replaced in the very
 // same transaction as the sample. The local SQLite format is unchanged.
 const maxCSV = 5 << 20
+const readBaselineSQL = "SELECT id,stamp,body FROM baseline ORDER BY id"
 const remoteBaselineDDL = "CREATE TABLE baseline(id INTEGER PRIMARY KEY CHECK(id>=1), stamp INTEGER NOT NULL, body BLOB NOT NULL)"
 
 var errBaseline = errors.New("invalid traffic baseline")
+
+type baseline struct {
+	stamp int64
+	body  []byte
+}
+
+// Only the live sampler can reuse the last confirmed baseline. Maintenance
+// and verification always fetch and validate the bytes from the server.
+func CaptureBaseline(ctx context.Context, db *sql.DB) (int64, []byte, error) {
+	c := db.Driver().(*connector).c
+	if b := c.baseline.Load(); b != nil {
+		var current sql.NullInt64
+		if err := db.QueryRowContext(ctx, "SELECT (SELECT stamp FROM baseline WHERE id=1)").Scan(&current); err != nil {
+			return 0, nil, err
+		}
+		if current.Valid && current.Int64 == b.stamp {
+			return b.stamp, b.body, nil
+		}
+	}
+	return ReadBaseline(ctx, db)
+}
+
+func RememberBaseline(db *sql.DB, stamp int64, body []byte) {
+	if c, ok := db.Driver().(*connector); ok {
+		c.c.baseline.Store(&baseline{stamp, bytes.Clone(body)})
+	}
+}
 
 func WriteBaseline(ctx context.Context, tx *sql.Tx, remote bool, stamp int64, body []byte) error {
 	if !remote {
@@ -26,7 +54,7 @@ func WriteBaseline(ctx context.Context, tx *sql.Tx, remote bool, stamp int64, bo
 		return errBaseline
 	}
 	var buf bytes.Buffer
-	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	zw := gzip.NewWriter(&buf)
 	if _, err := zw.Write(body); err != nil {
 		return err
 	}
@@ -45,7 +73,7 @@ func WriteBaseline(ctx context.Context, tx *sql.Tx, remote bool, stamp int64, bo
 }
 
 func ReadBaseline(ctx context.Context, q queryer) (int64, []byte, error) {
-	rows, err := q.QueryContext(ctx, "SELECT id,stamp,body FROM baseline ORDER BY id")
+	rows, err := q.QueryContext(ctx, readBaselineSQL)
 	if err != nil {
 		return 0, nil, err
 	}

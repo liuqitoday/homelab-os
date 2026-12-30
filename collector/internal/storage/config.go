@@ -75,7 +75,7 @@ func (c Config) Resolve(path string) (Store, error) {
 		return Store{}, err
 	}
 	s.remote = &client{url: "https://" + u.Host, token: token, http: &http.Client{
-		Timeout:       5 * time.Second,
+		Timeout:       45 * time.Second,
 		Transport:     &http.Transport{ForceAttemptHTTP2: true, IdleConnTimeout: 70 * time.Second, MaxIdleConns: 5, MaxConnsPerHost: 5},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
