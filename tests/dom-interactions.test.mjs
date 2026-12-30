@@ -1109,6 +1109,88 @@ test("DOM15: switching the proxy statistics period keeps the old figures until t
   container.remove();
 });
 
+test("Client history requests the selected period and rejects mismatched audit results", async (t) => {
+  const { useClientsHistory } = await vite.ssrLoadModule("/src/features/clients/useClientsHistory.ts");
+  const client = { id: "fixture", ip: "192.0.2.17" };
+  const requested = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const period = new URL(url, window.location.href).searchParams.get("window");
+    requested.push(period);
+    return Response.json({
+      ok: true, ip: client.ip, window: period === "6h" ? "24h" : period,
+      events: [{ kind: "online" }],
+      // Even the first partial bucket belongs to the server's selected interval.
+      timeline: [{ ts: 1, domains: [{ h: "test.example", d: 13, u: 2, c: 1 }] }],
+    });
+  });
+  const root = createRoot(document.createElement("div"));
+  t.after(async () => { await act(async () => root.unmount()); });
+  let history;
+  function Probe({ period }) {
+    history = useClientsHistory(client, period, "live", false);
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe, { period: "1h" })));
+  assert.equal(history.recentDomains[0].d, 13);
+  assert.equal(history.recentLogs.length, 1);
+  await act(async () => root.render(createElement(Probe, { period: "6h" })));
+  assert.deepEqual(requested, ["1h", "6h"]);
+  assert.deepEqual(history.recentLogs, []);
+  assert.deepEqual(history.recentDomains, []);
+});
+
+test("LAN upload counts completed chunks only and manual cancellation never saves a result", async (t) => {
+  const { useSpeedTestRunner } = await vite.ssrLoadModule("/src/features/speed/useSpeedTestRunner.ts");
+  const root = createRoot(document.createElement("div"));
+  t.after(async () => { await act(async () => root.unmount()); });
+  let runner;
+  function Probe() {
+    runner = useSpeedTestRunner({ mode: "lan", proxyGroups: [] });
+    return null;
+  }
+  const saved = [];
+  let now = 0;
+  let uploads = 0;
+  let inFlight;
+  let expire;
+  t.mock.method(performance, "now", () => now);
+  const schedule = window.setTimeout.bind(window);
+  t.mock.method(window, "setTimeout", (fn, ms, ...args) => {
+    if (ms < 3000) return schedule(fn, ms, ...args);
+    expire = () => { now += ms; fn(); };
+    return 0;
+  });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.includes("/lan-speed/down")) return new Response(new Uint8Array(1024));
+    if (url.includes("/lan-speed/up")) {
+      if (++uploads === 1) {
+        now += 1000;
+        return Response.json({ ok: true });
+      }
+      inFlight = init.signal;
+      return new Promise((_, reject) => inFlight.addEventListener("abort", () => reject(inFlight.reason), { once: true }));
+    }
+    if (url.includes("/speed-history") && init.method === "POST") saved.push(JSON.parse(init.body));
+    return Response.json({ ok: true, items: [] });
+  });
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => runner.startTest());
+  assert.equal(uploads, 2);
+  await act(async () => expire());
+  assert.equal(inFlight.aborted, true);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].upMbps, 16.8);
+  assert.equal(saved[0].upSamples.at(-1).ms, 1000);
+  assert.equal(saved[0].upBytes, undefined);
+  assert.equal(saved[0].downBytes, undefined);
+  await act(async () => runner.startTest());
+  assert.equal(inFlight.aborted, false);
+  await act(async () => runner.stopTest());
+  assert.equal(inFlight.aborted, true);
+  assert.equal(runner.running, false);
+  assert.equal(saved.length, 1);
+});
+
 test("DOM16: ProxyNodeTreeSelect measures upward space from target bar, clamps tight viewports, and restores focus on Escape", async () => {
   const { ProxyNodeTreeSelect } = await vite.ssrLoadModule("/src/features/speed/SpeedNodeSelector.tsx");
   const container = document.createElement("div");

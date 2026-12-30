@@ -253,6 +253,7 @@ async function executeLanSpeedTest(
       if (ctrl.signal.aborted) return;
       const t0 = performance.now();
       const res = await httpRaw(`/api/v1/lan-speed/ping?t=${Date.now()}-${i}`, { cache: "no-store", signal: ctrl.signal, timeoutMs: 10_000 });
+      if (ctrl.signal.aborted) return;
       if (!res.ok) throw new Error(tr("延迟探测失败 (HTTP {0})", res.status));
       rtts.push(performance.now() - t0);
     }
@@ -331,46 +332,58 @@ async function executeLanSpeedTest(
     const UL_BUDGET_MS = 3000;
     const ulStart = performance.now();
     let ulBytes = 0;
-    let ulOkCount = 0;
+    let ulLastCompletedAt = ulStart;
     let ulLastError: string | null = null;
     const payload = new Uint8Array(2 * 1024 * 1024);
     const ulPoints: SpeedSample[] = [];
     const takeUploadSample = createRateSampler(ulStart);
-    while (!ctrl.signal.aborted && performance.now() - ulStart < UL_BUDGET_MS) {
-      const remainingMs = UL_BUDGET_MS - (performance.now() - ulStart);
-      const reqTimeoutMs = Math.max(2_000, Math.min(15_000, Math.ceil(remainingMs) + 2_000));
-      try {
+    const ulAbort = new AbortController();
+    const onUlAbort = () => ulAbort.abort();
+    ctrl.signal.addEventListener("abort", onUlAbort, { once: true });
+    const ulDeadline = UL_BUDGET_MS + 800;
+    const ulTimer = window.setTimeout(onUlAbort, ulDeadline);
+    try {
+      // One request at a time; the deadline also covers a stalled first chunk.
+      while (!ctrl.signal.aborted && !ulAbort.signal.aborted && performance.now() - ulStart < UL_BUDGET_MS) {
         const res = await httpRaw(`/api/v1/lan-speed/up?t=${Date.now()}`, {
           method: "POST",
           body: payload,
-          signal: ctrl.signal,
-          timeoutMs: reqTimeoutMs,
+          signal: ulAbort.signal,
+          timeoutMs: 0,
         });
+        // Drain the small acknowledgement before reusing the connection.
+        await res.arrayBuffer();
+        const completedAt = performance.now();
+        if (completedAt - ulStart >= ulDeadline) ulAbort.abort();
+        if (ulAbort.signal.aborted) break;
         if (!res.ok) {
           ulLastError = tr("内网上传测速失败 (HTTP {0})", res.status);
           break;
         }
-        ulOkCount += 1;
         ulBytes += payload.byteLength;
-        const sample = takeUploadSample(performance.now(), payload.byteLength);
+        ulLastCompletedAt = completedAt;
+        const sample = takeUploadSample(ulLastCompletedAt, payload.byteLength);
         if (!sample) continue;
         ulPoints.push(sample);
         const upSamples = [...ulPoints];
         setLive((prev) => ({ ...prev, up: rollingAverageMbps(upSamples) ?? sample.mbps, upSamples }));
-      } catch (err) {
-        if (ctrl.signal.aborted) return;
-        ulLastError = err instanceof Error ? err.message : tr("内网上传测速失败");
-        break;
       }
+    } catch (err) {
+      if (!ulAbort.signal.aborted) {
+        ulLastError = err instanceof Error ? err.message : tr("内网上传测速失败");
+      }
+    } finally {
+      window.clearTimeout(ulTimer);
+      ctrl.signal.removeEventListener("abort", onUlAbort);
     }
     if (ctrl.signal.aborted) return;
 
-    const tail = takeUploadSample(performance.now(), 0, true);
+    const tail = takeUploadSample(ulLastCompletedAt, 0, true);
     if (tail && tail.ms > (ulPoints[ulPoints.length - 1]?.ms ?? 0)) {
       ulPoints.push(tail);
       setLive((prev) => ({ ...prev, upSamples: ulPoints }));
     }
-    const ulSucceeded = ulOkCount > 0 && ulBytes > 0;
+    const ulSucceeded = ulBytes > 0;
     if (!dlSucceeded && !ulSucceeded) {
       const reason = dlLastError || ulLastError || tr("内网吞吐测速失败，未获取到有效样本");
       setLive(EMPTY_LIVE);
@@ -379,7 +392,7 @@ async function executeLanSpeedTest(
     }
 
     const finalUp = ulSucceeded
-      ? +((ulBytes * 8) / 1e6 / Math.max(0.2, (performance.now() - ulStart) / 1000)).toFixed(1)
+      ? +((ulBytes * 8) / 1e6 / Math.max(0.2, (ulLastCompletedAt - ulStart) / 1000)).toFixed(1)
       : null;
     if (!dlSucceeded || !ulSucceeded) {
       const partialReason = !dlSucceeded
@@ -401,8 +414,8 @@ async function executeLanSpeedTest(
       type: "lan",
       downMbps: finalDown,
       upMbps: finalUp,
-      // The browser cannot tell how much of a failed chunk was sent.
-      ...(dlLastError || ulLastError ? {} : { downBytes: dlBytes, upBytes: ulBytes }),
+      // A failed or truncated chunk makes the combined traffic total unknown.
+      ...(dlLastError || ulLastError || ulAbort.signal.aborted ? {} : { downBytes: dlBytes, upBytes: ulBytes }),
       latencyMs: avgPing,
       jitterMs: jitter,
       target: tr("内网直连"),
