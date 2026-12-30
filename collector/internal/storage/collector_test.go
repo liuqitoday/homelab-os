@@ -71,6 +71,25 @@ func TestRemoteCollector(t *testing.T) {
 	if snap.TX != 1025 || snap.RX != 2050 || h.TX == nil || h.RX == nil || *h.TX != snap.TX || *h.RX != snap.RX {
 		t.Fatal("incomplete paged counters")
 	}
+	history := traffic.NewHistoryReader(reader)
+	history.Warm(ctx)
+	h, err = history.Read(ctx, "2026-02-01", "2026-02-01", traffic.Names{})
+	check(err)
+	if h.TX == nil || *h.TX != 1025 {
+		t.Fatal("warm history differs")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	check(err)
+	_, err = tx.ExecContext(ctx, "UPDATE counters SET tx=2 WHERE date='2026-02-01'")
+	check(err)
+	_, err = tx.ExecContext(ctx, "UPDATE snapshots SET imported_at='reconciled' WHERE date='2026-02-01'")
+	check(err)
+	check(tx.Commit())
+	h, err = history.Read(ctx, "2026-02-01", "2026-02-01", traffic.Names{})
+	check(err)
+	if h.TX == nil || *h.TX != 2050 {
+		t.Fatal("corrected archive was not invalidated")
+	}
 	a, err := observe.NewAnalytics(db, s, "", 90)
 	check(err)
 	defer a.Close()

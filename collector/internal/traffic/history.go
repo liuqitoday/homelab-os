@@ -171,10 +171,23 @@ func difference(prev, now map[string]raw) ([]raw, string) {
 }
 
 func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (History, error) {
+	return NewHistoryReader(db).Read(ctx, start, end, n)
+}
+
+func (h *HistoryReader) Read(ctx context.Context, start, end string, n Names) (History, error) {
+	db := h.db
 	out := History{Start: start, End: end}
 	minStart, err := HistoryRange(end, 366)
 	if err != nil || !validDate(start) || start > end || start < minStart {
 		return out, ErrRange
+	}
+	if h.gate != nil {
+		select {
+		case h.gate <- struct{}{}:
+			defer func() { <-h.gate }()
+		case <-ctx.Done():
+			return out, ctx.Err()
+		}
 	}
 	var q interface {
 		queryer
@@ -203,6 +216,7 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 	if err != nil {
 		return out, err
 	}
+	archive := h.beginArchive(version)
 	var window historyWindow
 	// Reconstruct the last trustworthy baseline, including frozen runs that
 	// began before the selection, without loading a month's rows into memory.
@@ -220,7 +234,7 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 		if date > latest.String && date < start {
 			continue
 		}
-		if err = window.load(ctx, q, d, end, latest.String, g); err != nil {
+		if err = archive.load(ctx, &window, q, d, end, latest.String, g); err != nil {
 			return out, err
 		}
 		if date > latest.String {
@@ -298,6 +312,9 @@ func ReadHistory(ctx context.Context, db *sql.DB, start, end string, n Names) (H
 		}
 		if latest != current || version != after {
 			return History{}, errors.New("traffic archive changed during query")
+		}
+		for date, day := range archive.pending.days {
+			h.days.put(date, day)
 		}
 	}
 	return out, err

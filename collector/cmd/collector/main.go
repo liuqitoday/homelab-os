@@ -194,12 +194,14 @@ func main() {
 	if cfg.Sources.Gateway.Address != "" {
 		monitor.Journal = observe.NewJournal(db, reader, cfg.RetentionDays)
 	}
-	server := &http.Server{Addr: cfg.Listen, Handler: routes(reader, monitor, cfg.ExternalSpeedTest), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
+	history := traffic.NewHistoryReader(reader)
+	server := &http.Server{Addr: cfg.Listen, Handler: routesWithHistory(reader, monitor, cfg.ExternalSpeedTest, history), ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if cfg.NamesFile != "" {
 		go monitor.WatchNames(ctx, cfg.NamesFile)
 	}
+	go history.Warm(ctx)
 	go monitor.Run(ctx, db, cidrs, cfg.RetentionDays)
 	go monitor.Analytics.Run(ctx)
 	go monitor.RunIdleProxy(ctx)
@@ -216,6 +218,9 @@ func main() {
 	}
 }
 func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.Handler {
+	return routesWithHistory(db, monitor, externalSpeedTest, traffic.NewHistoryReader(db))
+}
+func routesWithHistory(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool, history *traffic.HistoryReader) http.Handler {
 	mux := http.NewServeMux()
 	newSpeedTests(externalSpeedTest, monitor.Config).register(mux)
 	registerPing(mux)
@@ -395,7 +400,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 				return
 			}
 		}
-		value, err := traffic.ReadHistory(r.Context(), db, start, end, monitor.Names())
+		value, err := history.Read(r.Context(), start, end, monitor.Names())
 		if errors.Is(err, traffic.ErrRange) {
 			http.Error(w, "invalid history range", 400)
 			return
