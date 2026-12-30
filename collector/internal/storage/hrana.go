@@ -86,7 +86,7 @@ func (s *stream) send(ctx context.Context, p pipeline) (response, error) {
 		}
 		for _, st := range r.Batch.Steps {
 			if st.Statement.Rows && st.Statement.SQL == readBaselineSQL {
-				timeout, limit = 45*time.Second, 8<<20
+				timeout, limit = 15*time.Second, 128<<10
 			}
 		}
 	}
