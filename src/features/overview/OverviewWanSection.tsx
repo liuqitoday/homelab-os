@@ -121,7 +121,7 @@ export function IspHealthBar({
                   : "var(--u5-ok)";
         const tip =
           slot.status === "unknown"
-            ? tr("{0} 无采样", slot.hourLabel)
+            ? slot.samples ? tr("{0} 线路可达，延迟未测得", slot.hourLabel) : tr("{0} 无采样", slot.hourLabel)
             : slot.status === "outage"
               ? slot.offlineSamples != null && slot.samples != null
                 ? tr("{0} 线路故障 (离线 {1}/{2})", slot.hourLabel, slot.offlineSamples, slot.samples)

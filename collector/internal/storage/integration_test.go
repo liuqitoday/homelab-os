@@ -51,6 +51,74 @@ func StartTestServer(t *testing.T, path string) Store {
 	t.Fatal("sqld did not start")
 	return Store{}
 }
+
+func TestLibSQLLegacyCopyAndReadOnlyRestore(t *testing.T) {
+	ctx := t.Context()
+	local := Store{Path: filepath.Join(t.TempDir(), "before.sqlite")}
+	db, err := local.Open(ctx)
+	must(t, err)
+	defer db.Close()
+	_, err = db.Exec("DROP TABLE wan_hours; INSERT INTO samples VALUES(1,0,'sample',7,5)")
+	must(t, err)
+	s := StartTestServer(t, local.Path)
+	dst := s.remoteDB(false)
+	defer dst.Close()
+	must(t, initialize(ctx, dst, false))
+	_, err = dst.Exec("DROP TABLE wan_hours")
+	must(t, err)
+	n, err := s.Maintain(ctx, "migrate", "")
+	must(t, err)
+	if n != 1 {
+		t.Fatal(n)
+	}
+	_, err = s.Maintain(ctx, "verify", "")
+	must(t, err)
+	_, err = dst.Exec("INSERT INTO wan_hours VALUES(1,2,1,8000,3601000)")
+	must(t, err)
+	if _, err = s.Maintain(ctx, "verify", ""); err == nil {
+		t.Fatal("accepted missing history")
+	}
+	_, err = dst.Exec("DROP TABLE wan_hours")
+	must(t, err)
+	_, err = s.Maintain(ctx, "restore", filepath.Join(t.TempDir(), "legacy.sqlite"))
+	must(t, err)
+	for _, q := range []*sql.DB{db, dst} {
+		must(t, q.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='wan_hours'").Scan(&n))
+		if n != 0 {
+			t.Fatal("modified legacy source")
+		}
+	}
+}
+
+// A site created before line monitoring has a ready marker and 17 tables.
+func TestLibSQLExistingSiteAddsOnlyHours(t *testing.T) {
+	ctx := t.Context()
+	s := StartTestServer(t, filepath.Join(t.TempDir(), "unused.sqlite"))
+	_, err := s.Maintain(ctx, "init", "")
+	must(t, err)
+	db, err := s.Open(ctx)
+	must(t, err)
+	_, err = db.Exec("INSERT INTO samples VALUES(90,60,'hour',7,4)")
+	must(t, err)
+	_, err = db.Exec("DROP TABLE wan_hours")
+	must(t, err)
+	db.Close()
+	db, err = s.Open(ctx)
+	must(t, err)
+	defer db.Close()
+	must(t, checkCatalog(ctx, db, true))
+	_, err = db.Exec("INSERT INTO wan_hours VALUES(8,2,1,626,28802000)")
+	must(t, err)
+	out := filepath.Join(t.TempDir(), "verified.sqlite")
+	n, err := s.Maintain(ctx, "restore", out)
+	must(t, err)
+	if n != 2 {
+		t.Fatalf("restored %d rows", n)
+	}
+	s.Path = out
+	_, err = s.Maintain(ctx, "verify", "")
+	must(t, err)
+}
 func TestLibSQLRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	local := Store{Path: filepath.Join(t.TempDir(), "local.sqlite")}

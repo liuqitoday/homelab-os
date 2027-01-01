@@ -1862,6 +1862,7 @@ export const EN: Record<string, string> = {
   "网关负载与温控": "Gateway load & thermals",
   // features/overview/OverviewWanSection.tsx
   "{0} 无采样": "{0} no samples",
+  "{0} 线路可达，延迟未测得": "{0} reachable, latency unavailable",
   "{0} 线路故障 (离线 {1}/{2})": "{0} down (offline {1}/{2})",
   "{0} 线路故障": "{0} down",
   "{0} 线路波动 (离线 {1}/{2})": "{0} unstable (offline {1}/{2})",

@@ -143,7 +143,11 @@ export function mergeLiveTelemetry(
     wan1DownMbps: downMbps,
     wan1UpMbps: upMbps,
     wan1LatencyMs: latMs,
-    carrierHopMs: finiteNum(sys.wanHopMs),
+    // Older standalone collectors used wanHopMs for the LAN gateway.
+    // Only the original gateway agent measures a carrier hop there.
+    carrierHopMs: live.sources ? undefined : finiteNum(sys.wanHopMs),
+    gatewayMs: finiteNum(sys.gatewayMs) ?? (live.sources ? finiteNum(sys.wanHopMs) : undefined),
+    lineMonitoring: sys.lineMonitoring === true,
     wanIp: wanIpStr,
     wanAddress: sys.wanAddress,
     ispName: wanLabel,

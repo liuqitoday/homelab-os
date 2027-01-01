@@ -204,6 +204,8 @@ export interface LiveTelemetryPayload {
     wanOnline?: boolean;
     wanLatencyMs?: number;
     wanHopMs?: number;
+    gatewayMs?: number;
+    lineMonitoring?: boolean;
     conntrackCount?: number;
   };
   ports: Array<{

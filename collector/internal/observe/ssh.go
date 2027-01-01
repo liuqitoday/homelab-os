@@ -42,6 +42,8 @@ type Config struct {
 	ContainerLinks map[string]string `json:"containerLinks,omitempty"`
 	DockerSocket   string            `json:"dockerSocket"`
 	PingTarget     string            `json:"pingTarget"`
+	LineMonitoring bool              `json:"lineMonitoring,omitempty"`
+	PingSocket     string            `json:"pingSocket,omitempty"`
 }
 type Node struct {
 	ID     string `json:"id"`

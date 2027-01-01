@@ -7,21 +7,21 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"homelab-os/collector/internal/probe"
 )
 
 func TestPingIsBoundedPrivateManualAndHonest(t *testing.T) {
-	previous := runPing
-	t.Cleanup(func() { runPing = previous })
 	calls := 0
-	runPing = func(_ context.Context, ip string) []byte {
+	echo := func(_ context.Context, ip string) probe.Result {
 		calls++
 		if calls == 2 {
-			return []byte("timeout")
+			return probe.Result{Lost: true}
 		}
-		return []byte("64 bytes from " + ip + ": icmp_seq=1 ttl=64 time=2.34 ms\n")
+		return probe.Reply(2.34)
 	}
 	mux := http.NewServeMux()
-	registerPing(mux)
+	registerPing(mux, echo)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/ping", strings.NewReader(`{"ip":"192.168.10.9","count":2}`))
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -61,5 +61,26 @@ func TestPingIsBoundedPrivateManualAndHonest(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-site ping status=%d", rec.Code)
+	}
+}
+
+func TestPingExecutionFailureIsNotPacketLoss(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		mux := http.NewServeMux()
+		registerPing(mux, func(context.Context, string) probe.Result { return probe.Result{Lost: lost} })
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/ping", strings.NewReader(`{"ip":"10.0.0.8","count":1}`))
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if !lost {
+			if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "lossPct") {
+				t.Fatal(rec.Body.String())
+			}
+			continue
+		}
+		var got map[string]any
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got["lossPct"] != float64(100) || got["avgMs"] != nil {
+			t.Fatal(rec.Body.String())
+		}
 	}
 }

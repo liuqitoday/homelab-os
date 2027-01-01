@@ -10,6 +10,7 @@ import {
 } from "../v5/KubaiIcons";
 import type { ApRadioNode, ClientDevice, NetworkSnapshot } from "../../types/network";
 import { formatClientRate } from "../../engine/formatters";
+import { useWanLatency } from "../../hooks/useLineProbes";
 import { wifiSignalTextClass } from "../../lib/signalTone";
 import { IspCarrierLogo } from "../IspCarrierLogo";
 import { HardwareGlyph } from "../HardwareGlyph";
@@ -317,6 +318,7 @@ export function MobileTopologyTree({
   onlyActiveRate = false,
   uplinkFilter = "all",
 }: MobileTopologyTreeProps) {
+  const wanLatency = useWanLatency(snap);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
 
   const onlineClients = useMemo(
@@ -465,9 +467,9 @@ export function MobileTopologyTree({
           <div className="u5-mono flex shrink-0 items-center gap-1.5 text-[length:var(--u5-fs-sm)]">
             <span className={`h-2 w-2 rounded-full ${wanDotClass}`} />
             <span className={wanTextClass}>{wanText}</span>
-            {typeof snap.router.wan1LatencyMs === "number" && snap.router.wan1LatencyMs > 0 && (
+            {wanLatency != null && (
               <span className="text-[length:var(--u5-fs-xs)] text-[var(--u5-ink-3)]">
-                {Math.round(snap.router.wan1LatencyMs)} ms
+                {wanLatency < 10 ? wanLatency.toFixed(1) : Math.round(wanLatency)} ms
               </span>
             )}
           </div>

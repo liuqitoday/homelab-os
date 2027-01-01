@@ -1,0 +1,23 @@
+[Unit]
+Description=HomeLab single echo probe helper
+Requires=homelab-ping.socket
+After=homelab-ping.socket
+
+[Service]
+ExecStart=/opt/homelab-os/ping-helper
+DynamicUser=yes
+CapabilityBoundingSet=CAP_NET_RAW
+AmbientCapabilities=CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/etc/homelab -/var/lib/homelab -/opt/homelab-os/backups
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+Environment=GOMAXPROCS=2
+TasksMax=24
+MemoryMax=32M
+CPUQuota=15%

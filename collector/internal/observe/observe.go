@@ -3,18 +3,19 @@ package observe
 import (
 	"context"
 	"os"
-	"os/exec"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	icmp "homelab-os/collector/internal/probe"
 	"homelab-os/collector/internal/traffic"
 )
 
 type State struct {
+	LinePings      []LinePing              `json:"-"`
+	WANHours       []WANHour               `json:"wanHours,omitempty"`
 	Sources        map[string]SourceStatus `json:"sources,omitempty"`
 	WANProbed      bool                    `json:"-"`
 	WANStatus      *WANStatus              `json:"-"`
@@ -43,6 +44,7 @@ type State struct {
 	Containers     []Container             `json:"containers"`
 }
 type Monitor struct {
+	line              *lineMonitor
 	checks            probeChecks
 	Journal           *Journal
 	analyticsPrevious *proxyTrafficSnapshot
@@ -74,6 +76,9 @@ const (
 
 func NewMonitor(c Config, names traffic.Names) *Monitor {
 	m := &Monitor{Config: c, archiveWake: make(chan struct{}, 1)}
+	if c.LineMonitoring {
+		m.line = newLineMonitor(c)
+	}
 	m.names.Store(&names)
 	return m
 }
@@ -100,26 +105,8 @@ func (m *Monitor) WatchNames(ctx context.Context, path string) {
 		}
 	}
 }
-func ping(ctx context.Context, ip string) *float64 {
-	if ip == "" {
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, "ping", "-n", "-c", "1", "-W", "2", ip)
-	cmd.Env = []string{"LC_ALL=C"}
-	body, e := cmd.Output()
-	if e != nil {
-		return nil
-	}
-	_, part, ok := strings.Cut(string(body), "time=")
-	if !ok {
-		return nil
-	}
-	v, _, _ := strings.Cut(part, " ")
-	ms, err := strconv.ParseFloat(v, 64)
-	if err != nil {
-		return nil
-	}
-	return &ms
+func (c Config) Echo(ctx context.Context, ip string) icmp.Result {
+	return icmp.Echo(ctx, c.PingSocket, ip)
 }
 func localHealth(old *Health) *Health {
 	var lines []string
@@ -170,10 +157,20 @@ func (m *Monitor) Read(ctx context.Context) State {
 		default:
 		}
 	}
-	return m.read(ctx, liveProbes, false)
+	s := m.read(ctx, liveProbes, false)
+	if m.line != nil {
+		m.line.apply(&s)
+	}
+	return s
 }
 
 func (m *Monitor) Overview(ctx context.Context) State {
+	if m.line != nil {
+		m.line.sample(ctx, true)
+		var s State
+		m.line.apply(&s)
+		return s
+	}
 	return m.read(ctx, gatewayProbe, false)
 }
 
@@ -284,11 +281,14 @@ func (m *Monitor) read(ctx context.Context, only int, refreshAP bool) State {
 
 	})
 	run(6, 30, func() {
-		s.GatewayMS = ping(ctx, c.Gateway.Address)
+		s.GatewayMS = c.Echo(ctx, c.Gateway.Address).MS
+		if m.line != nil {
+			return
+		}
 		s.InternetMS = nil
 		s.InternetOnline = nil
 		if c.PingTarget != "" {
-			latency := ping(ctx, c.PingTarget)
+			latency := c.Echo(ctx, c.PingTarget).MS
 			if ctx.Err() == nil {
 				s.InternetMS = latency
 				if latency != nil {

@@ -125,7 +125,8 @@ func TestTelemetryMapsLiveDataWithoutFabricatingRateOrPortState(t *testing.T) {
 		t.Fatalf("gateway health mapping mismatch: %+v", got.System)
 	}
 	if got.System.WANOnline == nil || !*got.System.WANOnline ||
-		got.System.WANLatency == nil || *got.System.WANLatency != 4.2 {
+		got.System.WANLatency == nil || *got.System.WANLatency != 4.2 ||
+		got.System.GatewayMS == nil || *got.System.GatewayMS != 1.5 {
 		t.Fatalf("wan observation mapping mismatch: %+v", got.System)
 	}
 

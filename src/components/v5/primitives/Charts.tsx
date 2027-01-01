@@ -63,12 +63,12 @@ export function VendorLatencyGrid({
     <div className="grid grid-cols-5 gap-1 pt-1.5" aria-label={tr("线路延迟探针")}>
       {DEFAULT_VENDOR_PROBES.map((def) => {
         const hit = byId.get(def.id);
-        const ms = typeof hit?.latencyMs === "number" ? hit.latencyMs : undefined;
+        const ms = typeof hit?.latencyMs === "number" && hit.latencyMs >= 0 ? hit.latencyMs : undefined;
         const labelText = hit?.lost
           ? tr("超时")
           : typeof ms === "number" && Number.isFinite(ms)
             ? `${ms < 10 ? ms.toFixed(1) : Math.round(ms)}ms`
-            : "-";
+            : "—";
         const toneCls = hit?.lost
           ? "text-[var(--u5-bad)]"
           : typeof ms !== "number" || !Number.isFinite(ms)

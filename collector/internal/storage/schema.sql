@@ -21,3 +21,4 @@ CREATE TABLE IF NOT EXISTS proxy_usage (
  up INTEGER, down INTEGER, conns INTEGER,
  PRIMARY KEY(minute,country,via,domain,rule,node,mac)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS proxy_coverage (minute INTEGER PRIMARY KEY, seconds INTEGER);
+CREATE TABLE IF NOT EXISTS wan_hours(hour INTEGER PRIMARY KEY, samples INTEGER NOT NULL, online INTEGER NOT NULL, max_us INTEGER, last_ms INTEGER NOT NULL);

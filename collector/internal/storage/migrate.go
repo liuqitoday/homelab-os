@@ -17,7 +17,7 @@ import (
 // can enter SQL; values (including binary baselines) are always bound.
 type table struct{ name, keys string }
 
-var tables = []table{
+var baseTables = []table{
 	{"snapshots", "date"}, {"counters", "date,row_key"}, {"finalized_months", "date"}, {"wan_status", "date"},
 	{"baseline", "id"}, {"missing_counters", "row_key"}, {"samples", "stamp"}, {"usage", "stamp,id"},
 	{"daily", "day,id"}, {"coverage", "day"}, {"coverage_seconds", "day"}, {"port_intervals", "stamp,id"},
@@ -148,6 +148,28 @@ func (t table) insert(ctx context.Context, dst *sql.DB, p page) error {
 // Transfer in key order, without OFFSET or a long cloud transaction. During a
 // resume only an identical prefix may be skipped, never overwritten.
 func transfer(ctx context.Context, src queryer, dst *sql.DB, write bool) (int, error) {
+	// A pre-monitoring database has no wan_hours. It can match an empty
+	// table on the other side, never a populated one. No source DDL is needed.
+	tables := baseTables
+	var has [2]int
+	sides := []queryer{src, dst}
+	for i, q := range sides {
+		if err := q.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='wan_hours')").Scan(&has[i]); err != nil {
+			return 0, err
+		}
+	}
+	if has[0] == 1 && has[1] == 1 {
+		tables = append(baseTables[:len(baseTables):len(baseTables)], table{"wan_hours", "hour"})
+	} else if has[0] != has[1] {
+		populated := src
+		if has[1] == 1 {
+			populated = dst
+		}
+		var n int
+		if err := populated.QueryRowContext(ctx, "SELECT count(*) FROM wan_hours").Scan(&n); err != nil || n != 0 {
+			return 0, errors.New("line history mismatch")
+		}
+	}
 	total := 0
 	counts := make([]int, len(tables))
 	for i, t := range tables {
@@ -264,6 +286,7 @@ func checkCatalog(ctx context.Context, q queryer, remote bool) error {
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	delete(expected, "wan_hours") // optional only on pre-monitoring sites
 	if len(expected) > 0 {
 		return errors.New("incomplete HomeLab schema")
 	}
@@ -284,6 +307,9 @@ func initialize(ctx context.Context, db *sql.DB, empty bool) error {
 		var state int
 		if empty || checkCatalog(ctx, tx, true) != nil || tx.QueryRowContext(ctx, "SELECT ready FROM homelab_storage WHERE id=1").Scan(&state) != nil || state != 0 {
 			return errors.New("target must be empty or an unfinished HomeLab migration")
+		}
+		if err = ensureHours(ctx, tx, sql.NullString{}); err != nil {
+			return err
 		}
 		return tx.Commit()
 	}
@@ -368,11 +394,13 @@ func (s Store) restore(ctx context.Context, path string) (int, error) {
 			return 0, errors.New("restore requires a new, unused path")
 		}
 	}
-	src, err := s.Open(ctx)
-	if err != nil {
-		return 0, err
-	}
+	src := s.remoteDB(true)
 	defer src.Close()
+	var ready int
+	if err := src.QueryRowContext(ctx, "SELECT ready FROM homelab_storage WHERE id=1").Scan(&ready); err != nil || ready != 1 {
+		return 0, errors.New("Turso unavailable or not initialized")
+	}
+	var err error
 	if err = checkCatalog(ctx, src, true); err != nil {
 		return 0, err
 	}

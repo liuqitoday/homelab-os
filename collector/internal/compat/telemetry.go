@@ -51,7 +51,8 @@ type System struct {
 	LANIP          string      `json:"lanIp,omitempty"`
 	WANOnline      *bool       `json:"wanOnline"`
 	WANLatency     *float64    `json:"wanLatencyMs,omitempty"`
-	WANHop         *float64    `json:"wanHopMs,omitempty"`
+	GatewayMS      *float64    `json:"gatewayMs,omitempty"`
+	LineMonitoring bool        `json:"lineMonitoring,omitempty"`
 }
 
 // Port carries only observed interface rates. Negotiated link speed,
@@ -142,6 +143,7 @@ type Mihomo struct {
 }
 
 type TelemetryPayload struct {
+	WANHours        []observe.WANHour               `json:"wanHours,omitempty"`
 	ClientRatesAt   int64                           `json:"clientRatesAt,omitempty"`
 	Sources         map[string]observe.SourceStatus `json:"sources,omitempty"`
 	Mode            string                          `json:"mode"`
@@ -168,6 +170,7 @@ func Telemetry(state observe.State, cfg observe.Config, opt Options) TelemetryPa
 		timestamp = state.At * 1000
 	}
 	payload := TelemetryPayload{
+		WANHours:  state.WANHours,
 		Sources:   state.Sources,
 		Mode:      "live",
 		Compact:   opt.Compact,
@@ -298,7 +301,8 @@ func system(state observe.State, cfg observe.Config) System {
 		}
 	}
 	out.WANLatency = state.InternetMS
-	out.WANHop = state.GatewayMS
+	out.GatewayMS = state.GatewayMS
+	out.LineMonitoring = cfg.LineMonitoring
 	out.InternetOnline = state.InternetOnline
 	if w := state.WANStatus; w != nil {
 		out.WANOnline = &w.Up
@@ -733,6 +737,9 @@ func formatGHz(mhz int) string {
 // OverviewPings returns only probes that were actually attempted. A missing
 // observation remains blank instead of being reported as reachable or lost.
 func OverviewPings(state observe.State, cfg observe.Config) map[string]any {
+	if len(state.LinePings) > 0 {
+		return map[string]any{"ok": true, "pings": state.LinePings, "pingIntervalSec": 30}
+	}
 	pings := make([]map[string]any, 0, 2)
 	if cfg.Gateway.Address != "" {
 		item := map[string]any{

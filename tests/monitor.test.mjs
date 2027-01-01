@@ -114,6 +114,29 @@ test('24h health slots grade single redial as minor even in partial hours, moder
 });
 
 import { createLiveBaseSnapshot, mergeLiveTelemetry } from '../src/engine/liveAdapter.ts';
+test('standalone gateway RTT never becomes carrier latency; zero, outage and HTTPS-only hours stay distinct', () => {
+  const base = createLiveBaseSnapshot();
+  const envelope = { sources: {gateway: {status: 'ok'}}, timestamp: 24 * 3600000, clients: [], ports: [] };
+  const old = mergeLiveTelemetry(base, { ...envelope, system: {wanOnline: true, wanHopMs: 0.4} });
+  assert.equal(old.router.gatewayMs, 0.4);
+  assert.equal(old.router.carrierHopMs, undefined);
+  assert.equal(old.router.wan1LatencyMs, undefined);
+  const snap = mergeLiveTelemetry(old, { ...envelope,
+    system: {wanOnline: true, gatewayMs: 0.7, wanLatencyMs: 13, lineMonitoring: true},
+    wanHours: [
+      {hour: 22, samples: 1, online: 1, maxLatency: null},
+      {hour: 23, samples: 1, online: 0, maxLatency: null},
+      {hour: 24, samples: 1, online: 1, maxLatency: 0},
+    ],
+  });
+  assert.equal(snap.router.gatewayMs, 0.7);
+  assert.equal(snap.router.wan1LatencyMs, 13);
+  assert.equal(snap.router.lineMonitoring, true);
+  assert.deepEqual(snap.ispTimeline.slice(-3).map(h => [h.status, h.latencyMs]), [
+    ['unknown', undefined], ['outage', undefined], ['healthy', 0],
+  ]);
+  assert.equal(snap.wanUptime, 2 / 3 * 100);
+});
 test('full and compact telemetry show the same exit, distinct WAN/core samples and no fake node when offline', () => {
   const selections={'🚀 Proxy':'America',America:'US-Own','US-Own':'US2'};
   const proxies={TW:{type:'Selector',all:['DIRECT'],now:'DIRECT'}, 'Probe-US1-Reality':{type:'Selector',all:['US2'],now:'US2',hidden:true}, HiddenGroup:{type:'Fallback',all:['US2'],now:'US2',hidden:true}, GLOBAL:{all:['US2','🚀 Proxy','US-Own','America','TW','Probe-US1-Reality','HiddenGroup']},

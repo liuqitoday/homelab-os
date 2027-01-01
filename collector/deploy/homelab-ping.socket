@@ -1,0 +1,11 @@
+[Unit]
+Description=Private HomeLab ICMP socket
+
+[Socket]
+ListenStream=/run/homelab-ping.sock
+SocketMode=0660
+SocketGroup=homelab
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

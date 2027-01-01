@@ -502,6 +502,8 @@ export interface NetworkSnapshot {
     wan1DownMbps?: number;
     wan1UpMbps?: number;
     wan1LatencyMs?: number;
+    gatewayMs?: number;
+    lineMonitoring?: boolean;
     /** Router to the carrier gateway, absent when it does not answer */
     carrierHopMs?: number;
     wan2LatencyMs?: number;

@@ -4,7 +4,8 @@ import { wifiSignalTextClass } from "../../lib/signalTone";
 import type { ClientDevice, NetworkSnapshot } from "../../types/network";
 import { HardwareGlyph } from "../HardwareGlyph";
 import { IspCarrierLogo } from "../IspCarrierLogo";
-import { carrierHopMs, fmtHop } from "../../features/clients/LatencyTest";
+import { fmtHop } from "../../features/clients/LatencyTest";
+import { useWanLatency } from "../../hooks/useLineProbes";
 
 interface ClientPathStripProps {
   client: ClientDevice;
@@ -54,15 +55,14 @@ export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps)
   const wanOffline = snap.wanOnline === false;
   const wanUnknown = typeof snap.wanOnline !== "boolean";
   const ispName = snap.router?.ispDisplay || snap.router?.ispName || tr("运营商 WAN");
-  const wanPingMs = carrierHopMs(snap);
-  const wanPing = wanOffline ? tr("离线") : wanUnknown ? "—" : wanPingMs > 0 ? fmtHop(wanPingMs) : "—";
+  const wanPingMs = useWanLatency(snap);
+  const wanPing = wanOffline ? tr("离线") : wanPingMs != null ? fmtHop(wanPingMs) : "—";
   const wanLinkTone: "ok" | "muted" | "bad" =
-    wanOffline ? "bad" : wanUnknown ? "muted" : wanPingMs > 0 ? "ok" : "muted";
+    wanOffline ? "bad" : wanPingMs != null ? "ok" : "muted";
 
-  const gwHost =
-    typeof window !== "undefined" && /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname)
-      ? window.location.hostname
-      : snap.router.gatewayIp || "—";
+  const gwHost = snap.router.gatewayIp || "—";
+  const gatewayMs = snap.freshness === "live" ? snap.router.gatewayMs : undefined;
+  const gatewayPing = gatewayMs != null && gatewayMs >= 0 ? fmtHop(gatewayMs) : "—";
 
   const hasSignal = !isWired && client.online && typeof client.signalDbm === "number" && client.signalDbm < 0;
 
@@ -106,15 +106,17 @@ export function ClientPathStrip({ client, snap, compact }: ClientPathStripProps)
     {
       icon: (size) => <HardwareGlyph kind="gateway" ports={snap.ports} size={size} />,
       title: tr("主路由"),
-      sub: [gwHost],
-      linkNext: wanPing,
+      sub: snap.sources ? [gwHost, gatewayPing] : [gwHost],
+      linkNext: compact && snap.sources ? gatewayPing : wanPing,
       tone: "ok",
-      linkTone: wanLinkTone,
+      linkTone: compact && snap.sources ? (gatewayPing === "—" ? "muted" : "ok") : wanLinkTone,
     },
     {
       icon: (size) => <IspCarrierLogo carrierId={snap.router?.ispCarrierId} size={size === "md" ? 40 : 30} />,
       title: ispName,
       sub: [wanOffline ? tr("离线") : wanUnknown ? tr("状态未知") : snap.router?.wanIp || tr("外网出口")],
+      linkNext: compact && snap.sources && !wanOffline ? wanPing : undefined,
+      linkTone: wanLinkTone,
       tone: wanOffline ? "bad" : wanUnknown ? "muted" : "ok",
     },
   ];

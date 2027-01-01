@@ -12,6 +12,7 @@ export interface PingProbeItem {
   id: string;
   label: string;
   host: string;
+  at?: number;
   latencyMs?: number;
   lost?: boolean;
   state?: string;
@@ -76,13 +77,15 @@ export interface ZoneFirewallResponse {
   iotCount: number;
 }
 
-export async function fetchObservePings(signal?: AbortSignal): Promise<PingProbeItem[] | null> {
+export async function fetchObservePings(signal?: AbortSignal, wanOnly = false): Promise<PingProbeItem[] | null> {
   try {
-    const data = await httpGet<{ pings?: unknown }>("/api/v1/observe/overview", {
+    const data = await httpGet<{ pings?: unknown }>("/api/v1/observe/overview" + (wanOnly ? "?scope=wan" : ""), {
       signal,
       parse: (raw) => expectObject(raw, tr("观测探测")),
     });
-    return Array.isArray(data.pings) ? (data.pings as PingProbeItem[]) : null;
+    return Array.isArray(data.pings)
+      ? data.pings.filter((p): p is PingProbeItem => p && typeof p.id === "string" && (p.at == null || Number.isFinite(p.at)))
+      : null;
   } catch (err) {
     warnNonAbort("fetchObservePings", err);
     return null;

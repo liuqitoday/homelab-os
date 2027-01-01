@@ -223,7 +223,7 @@ func routes(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool) http.H
 func routesWithHistory(db *sql.DB, monitor *observe.Monitor, externalSpeedTest bool, history *traffic.HistoryReader) http.Handler {
 	mux := http.NewServeMux()
 	newSpeedTests(externalSpeedTest, monitor.Config).register(mux)
-	registerPing(mux)
+	registerPing(mux, monitor.Config.Echo)
 	mux.HandleFunc("GET /api/v1/telemetry", func(w http.ResponseWriter, r *http.Request) {
 		state := monitor.Read(r.Context())
 		if r.URL.Query().Get("format") == "full" {
@@ -255,6 +255,11 @@ func routesWithHistory(db *sql.DB, monitor *observe.Monitor, externalSpeedTest b
 		})
 	})
 	mux.HandleFunc("GET /api/v1/observe/overview", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if monitor.Config.LineMonitoring && r.URL.Query().Get("scope") == "wan" {
+			writeJSON(w, compat.OverviewPings(monitor.Line(r.Context()), monitor.Config))
+			return
+		}
 		writeJSON(w, compat.OverviewPings(monitor.Overview(r.Context()), monitor.Config))
 	})
 	mux.HandleFunc("GET /api/v1/radios", func(w http.ResponseWriter, r *http.Request) {

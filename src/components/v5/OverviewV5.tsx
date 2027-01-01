@@ -1,9 +1,8 @@
 import { tr } from "../../i18n/index.ts";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { NetworkSnapshot } from "../../types/network";
 import { activeAppsOf, createLiveBaseSnapshot, hasDockerObservation } from "../../engine/liveAdapter";
-import { fetchObservePings, type PingProbeItem } from "../../engine/policy6Api";
-import { pollVisible } from "../../engine/visiblePolling";
+import { useLineProbes } from "../../hooks/useLineProbes";
 import { isConsoleEntry } from "../../lib/appBase";
 import { useCollector, type Traffic } from "../../engine/collector";
 import { dayBytesOf, useClientDayBytes } from "../clients/ClientUi";
@@ -78,46 +77,7 @@ export function OverviewV5(props: OverviewV5Props) {
   const compact = useCompactLayout();
   const [sidebarTab, setSidebarTab] = useState<"wan1" | "tailscale">("wan1");
   const [wifiBand, setWifiBand] = useState<"2.4G" | "5G">("5G");
-  const [pings, setPings] = useState<PingProbeItem[] | null>(null);
-
-  useEffect(() => {
-    let ctl: AbortController | undefined;
-    let quickTimer: number | undefined;
-    let firstRound = true;
-    const stopPoll = pollVisible(
-      async () => {
-        ctl = new AbortController();
-        const next = await fetchObservePings(ctl.signal);
-        if (next && !ctl.signal.aborted) {
-          setPings(next);
-          if (firstRound && next.some((p) => typeof p.latencyMs !== "number" && !p.lost)) {
-            firstRound = false;
-            quickTimer = window.setTimeout(async () => {
-              const followCtl = new AbortController();
-              ctl = followCtl;
-              const second = await fetchObservePings(followCtl.signal);
-              if (second && !followCtl.signal.aborted) setPings(second);
-            }, 3200);
-          } else {
-            firstRound = false;
-          }
-        }
-      },
-      () => {
-        ctl?.abort();
-        if (quickTimer !== undefined) {
-          window.clearTimeout(quickTimer);
-          quickTimer = undefined;
-        }
-      },
-      30000,
-      true,
-    );
-    return () => {
-      if (quickTimer !== undefined) window.clearTimeout(quickTimer);
-      stopPoll();
-    };
-  }, []);
+  const pings = useLineProbes("overview");
 
   // Counted by the gateway over a real 24 hours. The AP totals start when a device joins and
   // do not cover wired devices at all.

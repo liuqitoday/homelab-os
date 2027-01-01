@@ -7,6 +7,7 @@ import { HardwareGlyph } from "../../components/HardwareGlyph";
 import { IspCarrierLogo } from "../../components/IspCarrierLogo";
 import { CenteredModal, ModalHeader } from "../../components/v5/UniFiPrimitives";
 import { summarizeLatency } from "./latencyStats";
+import { useWanLatency } from "../../hooks/useLineProbes";
 
 const TOTAL = 20;
 const GIVE_UP_AFTER = 5;
@@ -14,13 +15,7 @@ const PAUSE_MS = 150;
 const W = 400;
 const H = 112;
 
-/** Router to carrier latency, 0 when unknown. Some carrier gateways never answer; the way to the internet stands in then. */
-export function carrierHopMs(snap: NetworkSnapshot): number {
-  const { carrierHopMs: hop, wan1LatencyMs: internet } = snap.router ?? {};
-  return [hop, internet].find((v): v is number => typeof v === "number" && v > 0) ?? 0;
-}
-
-export const fmtHop = (ms: number) => (ms < 1 ? "<1 ms" : `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`);
+export const fmtHop = (ms: number) => (ms > 0 && ms < 0.1 ? "<0.1 ms" : `${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`);
 
 function Hop({ label, dashed }: { label: string; dashed?: boolean }) {
   return (
@@ -117,7 +112,7 @@ function LatencyDialog({ client, snap, onClose }: { client: ClientDevice; snap: 
   }, [client.ip, round]);
 
   const { received, lossPct, min, avg, max } = summarizeLatency(samples);
-  const wan = carrierHopMs(snap);
+  const wan = useWanLatency(snap);
   const deviceHop = received > 0 ? fmtHop(avg) : running ? "…" : tr("无响应");
 
   return (
@@ -128,7 +123,7 @@ function LatencyDialog({ client, snap, onClose }: { client: ClientDevice; snap: 
           <HopNode label={snap.router.ispDisplay || snap.router.ispName || tr("外网")}>
             <IspCarrierLogo carrierId={snap.router.ispCarrierId} size={30} />
           </HopNode>
-          <Hop label={wan > 0 ? fmtHop(wan) : "—"} />
+          <Hop label={wan != null ? fmtHop(wan) : "—"} />
           <HopNode label={snap.router.model ? snap.router.model.split(" ")[0] : tr("主路由")}>
             <HardwareGlyph kind="gateway" ports={snap.ports} size="sm" />
           </HopNode>

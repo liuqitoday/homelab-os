@@ -33,6 +33,8 @@ go build -o homelab-collector ./cmd/collector
 
 The systemd unit is an example only. Nothing in this directory deploys or modifies a home device.
 
+Optional `sources.lineMonitoring` enables bounded host-side latency probes and persisted 24-hour health buckets. See [latency monitoring and the isolated ICMP helper](../docs/COLLECTOR_LATENCY.md) for cadence, measurement semantics, permissions and deployment checks.
+
 The read-only endpoints `ports/history`, `timeline`, `observe/topology/events` and `clients/audit` under `/api/v1/` read stored history. Port totals cover measured intervals in the past day; divide bytes by the recorded duration, not the chart step. Device observations and changes are retained for up to 90 days. Missing evidence does not establish disconnection. Audit queries use a MAC address, never a current IP to identify past devices.
 
 ### Optional local observations

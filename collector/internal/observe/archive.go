@@ -32,6 +32,9 @@ func nextArchive(now, last time.Time, live bool) time.Time {
 }
 
 func (m *Monitor) Run(ctx context.Context, db *sql.DB, cidrs []*net.IPNet, retention int) {
+	if m.line != nil {
+		go m.line.run(ctx, db)
+	}
 	if m.WANHistory != nil && m.WANHistory.queue != nil {
 		go m.runWANHistory(ctx)
 	}

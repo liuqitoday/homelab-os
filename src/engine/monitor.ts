@@ -179,7 +179,7 @@ function formatHourBucketLabel(hourBucket: number): string {
   return label;
 }
 
-export function observedHours(at: number, hours: {hour: number; samples: number; online: number; maxLatency: number}[]): NetworkSnapshot["ispTimeline"] {
+export function observedHours(at: number, hours: {hour: number; samples: number; online: number; maxLatency: number | null}[]): NetworkSnapshot["ispTimeline"] {
   const hourMap = hours.length > 0 ? new Map(hours.map((item) => [item.hour, item])) : undefined;
   const baseHour = Math.floor(at / 3600000) - 23;
   return Array.from({length: 24}, (_, idx) => {
@@ -188,29 +188,26 @@ export function observedHours(at: number, hours: {hour: number; samples: number;
     const samples = h && h.samples > 0 ? h.samples : 0;
     const online = h ? Math.max(0, Math.min(samples, h.online)) : 0;
     const offlineSamples = Math.max(0, samples - online);
+    const latencyMs = h && online > 0 && isValidNum(h.maxLatency) && h.maxLatency >= 0 ? h.maxLatency : undefined;
     let status: NetworkSnapshot["ispTimeline"][number]["status"];
     if (!h || samples <= 0) {
       status = "unknown";
     } else if (offlineSamples > 0) {
-      // WAN probes run every 15s (240/hr). Grade by offline sample count so
-      // partial hours (e.g. right after top-of-hour) never misclassify 1 redial
-      // as a full outage, while real multi-minute drops (>=6 samples / ~90s)
-      // always surface as outage.
+      // Sampling cadence varies. Grade observed failures, not elapsed time.
       if (online === 0 || offlineSamples >= 6) {
         status = "outage";
-      } else if (offlineSamples <= 2 && h.maxLatency <= 60) {
+      } else if (offlineSamples <= 2 && latencyMs !== undefined && latencyMs <= 60) {
         status = "minor";
       } else {
         status = "degraded";
       }
-    } else if (h.maxLatency <= 0) {
+    } else if (latencyMs === undefined) {
       status = "unknown";
-    } else if (h.maxLatency > 60) {
+    } else if (latencyMs > 60) {
       status = "degraded";
     } else {
       status = "healthy";
     }
-    const latencyMs = h && isValidNum(h.maxLatency) && h.maxLatency > 0 ? h.maxLatency : undefined;
     return {
       hourLabel: formatHourBucketLabel(hour),
       status,

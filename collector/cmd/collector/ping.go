@@ -8,10 +8,10 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
-	"os/exec"
-	"strconv"
 	"strings"
 	"time"
+
+	"homelab-os/collector/internal/probe"
 )
 
 type pingRequest struct {
@@ -19,16 +19,16 @@ type pingRequest struct {
 	Count int    `json:"count"`
 }
 
-var runPing = func(ctx context.Context, ip string) []byte {
-	out, _ := exec.CommandContext(ctx, "ping", "-n", "-c", "1", "-W", "1", ip).CombinedOutput()
-	return out
+type echoFunc func(context.Context, string) probe.Result
+
+func registerPing(mux *http.ServeMux, echo echoFunc) {
+	slots := make(chan struct{}, 2)
+	mux.HandleFunc("POST /api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
+		handlePing(w, r, echo, slots)
+	})
 }
 
-func registerPing(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/ping", handlePing)
-}
-
-func handlePing(w http.ResponseWriter, r *http.Request) {
+func handlePing(w http.ResponseWriter, r *http.Request, echo echoFunc, slots chan struct{}) {
 	if !fullUIManualRequest(r) {
 		http.Error(w, "same-origin manual request required", http.StatusForbidden)
 		return
@@ -55,6 +55,13 @@ func handlePing(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid private ipv4", http.StatusBadRequest)
 		return
 	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	default:
+		http.Error(w, "ping busy", http.StatusTooManyRequests)
+		return
+	}
 	count := req.Count
 	if count <= 0 {
 		count = 12
@@ -68,24 +75,16 @@ func handlePing(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		body := runPing(ctx, addr.String())
-		cancel()
+		result := echo(r.Context(), addr.String())
+		if r.Context().Err() != nil {
+			return
+		}
 		value := -1.0
-		for _, line := range strings.Split(string(body), "\n") {
-			_, rest, ok := strings.Cut(line, "time=")
-			if !ok {
-				continue
-			}
-			fields := strings.Fields(rest)
-			if len(fields) == 0 {
-				continue
-			}
-			raw := strings.TrimPrefix(fields[0], "<")
-			if parsed, err := strconv.ParseFloat(raw, 64); err == nil && parsed >= 0 {
-				value = math.Round(parsed*10) / 10
-				break
-			}
+		if result.MS != nil {
+			value = math.Round(*result.MS*10) / 10
+		} else if !result.Lost {
+			http.Error(w, "ping unavailable", http.StatusServiceUnavailable)
+			return
 		}
 		samples = append(samples, value)
 		if value >= 0 {
@@ -99,15 +98,16 @@ func handlePing(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	var minMS, avgMS, maxMS float64
+	var minMS, avgMS, maxMS *float64
 	if len(valid) > 0 {
-		minMS, maxMS = valid[0], valid[0]
+		low, sum, high := valid[0], 0.0, valid[0]
 		for _, value := range valid {
-			minMS = math.Min(minMS, value)
-			maxMS = math.Max(maxMS, value)
-			avgMS += value
+			low = math.Min(low, value)
+			high = math.Max(high, value)
+			sum += value
 		}
-		avgMS = math.Round(avgMS/float64(len(valid))*10) / 10
+		avg := math.Round(sum/float64(len(valid))*10) / 10
+		minMS, avgMS, maxMS = &low, &avg, &high
 	}
 	writeJSON(w, map[string]any{
 		"ok":       true,

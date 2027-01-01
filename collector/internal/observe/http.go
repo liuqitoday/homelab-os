@@ -691,7 +691,7 @@ func playlist(ctx context.Context, endpoint string) *bool {
 }
 
 func (c Config) Validate() error {
-	for _, path := range []string{c.DockerSocket, c.DockerFeed, c.OpenClash.SecretFile, c.OpenClash.CountryDB} {
+	for _, path := range []string{c.PingSocket, c.DockerSocket, c.DockerFeed, c.OpenClash.SecretFile, c.OpenClash.CountryDB} {
 		if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 			return errors.New("absolute local paths required")
 		}

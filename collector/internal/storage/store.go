@@ -24,9 +24,16 @@ func (s Store) Open(ctx context.Context) (*sql.DB, error) {
 	if s.remote != nil {
 		db := s.remoteDB(false)
 		var ready int
-		if err := db.QueryRowContext(ctx, "SELECT ready FROM homelab_storage WHERE id=1").Scan(&ready); err != nil || ready != 1 {
+		var hours sql.NullString
+		if err := db.QueryRowContext(ctx, "SELECT ready,(SELECT sql FROM sqlite_master WHERE name='wan_hours') FROM homelab_storage WHERE id=1").Scan(&ready, &hours); err != nil || ready != 1 {
 			db.Close()
 			return nil, errors.New("Turso unavailable or not initialized; check credentials and storage migration")
+		}
+		// Existing cloud sites predate line monitoring. Only ever add the
+		// one missing table, and only after checking the ready marker.
+		if err := ensureHours(ctx, db, hours); err != nil {
+			db.Close()
+			return nil, err
 		}
 		return db, nil
 	}
@@ -43,6 +50,24 @@ func (s Store) Open(ctx context.Context) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+func ensureHours(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, existing sql.NullString) error {
+	for _, stmt := range strings.Split(schema, ";") {
+		if strings.HasPrefix(strings.TrimSpace(stmt), "CREATE TABLE IF NOT EXISTS wan_hours(") {
+			if !existing.Valid {
+				_, err := db.ExecContext(ctx, stmt)
+				return err
+			}
+			if normalizedDDL(existing.String) == normalizedDDL(stmt) {
+				return nil
+			}
+			break
+		}
+	}
+	return errors.New("unexpected WAN history schema")
 }
 
 func (s Store) Reader() (*sql.DB, error) {

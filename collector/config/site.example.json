@@ -36,6 +36,8 @@
     "dockerSocket": "",
     "dockerFeed": "",
     "containerLinks": {},
-    "pingTarget": ""
+    "pingTarget": "",
+    "lineMonitoring": false,
+    "pingSocket": ""
   }
 }
